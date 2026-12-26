@@ -6,6 +6,8 @@ const event = (name) => ({ addListener: (listener) => { listeners[name] = listen
 let state;
 const activeTab = { id: 1, windowId: 1, url: "https://active.example/", title: "Active" };
 let queriedTab;
+let focused;
+let idleState;
 globalThis.chrome = {
   i18n: { getUILanguage: () => "en" },
   storage: {
@@ -25,8 +27,17 @@ globalThis.chrome = {
     onSuspend: event("suspend"),
   },
   alarms: { onAlarm: event("alarm"), create: () => {} },
-  idle: { onStateChanged: event("idle"), setDetectionInterval: () => {} },
-  windows: { WINDOW_ID_NONE: -1, onFocusChanged: event("focus"), onRemoved: event("windowRemoved") },
+  idle: {
+    onStateChanged: event("idle"),
+    setDetectionInterval: () => {},
+    queryState: async () => idleState,
+  },
+  windows: {
+    WINDOW_ID_NONE: -1,
+    onFocusChanged: event("focus"),
+    onRemoved: event("windowRemoved"),
+    getAll: async () => [{ focused }],
+  },
   tabs: {
     onActivated: event("activated"),
     onUpdated: event("updated"),
@@ -55,6 +66,8 @@ async function waitForCondition(predicate) {
 
 beforeEach(() => {
   queriedTab = activeTab;
+  focused = true;
+  idleState = "active";
   state = {
     "timelens.windowFocused": true,
     "timelens.userActive": true,
@@ -212,4 +225,15 @@ test("tab events wait for stale-session recovery during browser startup", async 
     chrome.storage.local.get = originalGet;
     globalThis.fetch = originalFetch;
   }
+});
+
+test("startup does not track when the browser is unfocused or the user is idle", async () => {
+  state["timelens.activeSession"] = null;
+  focused = false;
+  idleState = "idle";
+  listeners.startup();
+  await waitForCondition(() => state["timelens.windowFocused"] === false
+    && state["timelens.userActive"] === false);
+  await listeners.activated();
+  assert.equal(state["timelens.activeSession"], null);
 });

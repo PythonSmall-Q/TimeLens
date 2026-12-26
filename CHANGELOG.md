@@ -32,7 +32,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Browser popup** — show the offline state instead of failing when the desktop API is unreachable, and render session data as text.
 - **Browser session queue** — preserve newly captured sessions during synchronization, avoid duplicate records from overlapping events, and keep tab tracking responsive while syncing.
 - **Browser tab tracking** — ignore background-tab updates when choosing the tracked tab and preserve active sessions when another browser window closes.
-- **Browser worker lifecycle** — keep active sessions across background suspension and recover interrupted sessions using their last saved observation.
+- **Browser worker lifecycle** — keep active sessions across background suspension, recover interrupted sessions using their last saved observation, and respect focus and idle state on startup.
 
 ## [2.3.1] - 2026-12-26
 

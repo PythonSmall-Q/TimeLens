@@ -53,7 +53,10 @@ chrome.runtime.onInstalled.addListener((details) => {
   log("Extension installed/updated:", details.reason);
   chrome.alarms.create("timelens-api-heartbeat", { periodInMinutes: 1 });
   safeConfigureIdleDetection();
-  initState();
+  startupRecovery = initState().then(() => true).catch((error) => {
+    logError("Initial state failed:", error);
+    return false;
+  });
   clearApiBaseUrlCache();
   resetManualPortFailureTracking();
   pingApiStatus();
@@ -86,10 +89,15 @@ function safeConfigureIdleDetection() {
 }
 
 async function initState() {
-  // Reset focus/active flags to safe defaults.
+  const [windows, idleState] = await Promise.all([
+    chrome.windows.getAll(),
+    typeof chrome.idle?.queryState === "function"
+      ? chrome.idle.queryState(IDLE_THRESHOLD_SECONDS)
+      : Promise.resolve("active"),
+  ]);
   await chrome.storage.local.set({
-    [STORAGE_KEYS.windowFocused]: true,
-    [STORAGE_KEYS.userActive]:    true,
+    [STORAGE_KEYS.windowFocused]: windows.some((window) => window.focused),
+    [STORAGE_KEYS.userActive]: idleState === "active",
   });
   log("State initialized");
   await refreshActiveTabSession();
