@@ -24,8 +24,8 @@ globalThis.chrome = {
     onStartup: event("startup"),
     onSuspend: event("suspend"),
   },
-  alarms: { onAlarm: event("alarm") },
-  idle: { onStateChanged: event("idle") },
+  alarms: { onAlarm: event("alarm"), create: () => {} },
+  idle: { onStateChanged: event("idle"), setDetectionInterval: () => {} },
   windows: { WINDOW_ID_NONE: -1, onFocusChanged: event("focus"), onRemoved: event("windowRemoved") },
   tabs: {
     onActivated: event("activated"),
@@ -43,6 +43,14 @@ async function waitForPendingToFlush() {
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
   throw new Error("Session queue did not flush");
+}
+
+async function waitForCondition(predicate) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error("Expected background state was not reached");
 }
 
 beforeEach(() => {
@@ -132,6 +140,76 @@ test("overlapping idle and focus changes record the active session once", async 
     assert.equal(state["timelens.recentSessions"].length, 1);
     assert.equal(sends, 1);
   } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("service-worker suspension preserves the active session", async () => {
+  const oldObservation = Date.now() - 3000;
+  state["timelens.activeSession"].lastObservedAt = oldObservation;
+  listeners.suspend();
+  await waitForCondition(() => state["timelens.activeSession"]?.lastObservedAt > oldObservation);
+  assert.equal(state["timelens.activeSession"].url, activeTab.url);
+  assert.equal(state["timelens.recentSessions"], undefined);
+});
+
+test("browser startup ends a stale session at its last observed time", async () => {
+  const now = Date.now();
+  state["timelens.activeSession"].startedAt = now - 100_000;
+  state["timelens.activeSession"].lastObservedAt = now - 97_000;
+  const originalFetch = globalThis.fetch;
+  const bodies = [];
+  globalThis.fetch = async (url, options) => {
+    if (url.endsWith("/api/browser/session")) bodies.push(JSON.parse(options.body));
+    return { ok: true, json: async () => ({ version: "2.3.2" }) };
+  };
+  try {
+    listeners.startup();
+    await waitForCondition(() => bodies.length === 1 && state["timelens.activeSession"]?.startedAt > now - 100_000);
+    await waitForPendingToFlush();
+    assert.equal(bodies[0].duration_seconds, 3);
+    assert.equal(state["timelens.activeSession"].url, activeTab.url);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("tab events wait for stale-session recovery during browser startup", async () => {
+  const now = Date.now();
+  state["timelens.activeSession"].startedAt = now - 100_000;
+  state["timelens.activeSession"].lastObservedAt = now - 97_000;
+  queriedTab = { id: 2, windowId: 1, url: "https://next.example/", title: "Next" };
+  const originalGet = chrome.storage.local.get;
+  const originalFetch = globalThis.fetch;
+  let release;
+  let blocked;
+  const started = new Promise((resolve) => { blocked = resolve; });
+  let first = true;
+  chrome.storage.local.get = async (keys) => {
+    if (first && keys === "timelens.activeSession") {
+      first = false;
+      blocked();
+      await new Promise((resolve) => { release = resolve; });
+    }
+    return originalGet(keys);
+  };
+  const bodies = [];
+  globalThis.fetch = async (url, options) => {
+    if (url.endsWith("/api/browser/session")) bodies.push(JSON.parse(options.body));
+    return { ok: true, json: async () => ({ version: "2.3.2" }) };
+  };
+  try {
+    listeners.startup();
+    await started;
+    const activated = listeners.activated();
+    release();
+    await activated;
+    await waitForCondition(() => bodies.length === 1);
+    await waitForPendingToFlush();
+    assert.equal(bodies[0].duration_seconds, 3);
+    assert.equal(state["timelens.activeSession"].url, queriedTab.url);
+  } finally {
+    chrome.storage.local.get = originalGet;
     globalThis.fetch = originalFetch;
   }
 });

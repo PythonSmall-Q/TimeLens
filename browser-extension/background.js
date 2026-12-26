@@ -44,6 +44,7 @@ const sessionQueue = createSessionQueue(chrome.storage.local, STORAGE_KEYS, {
   pending: MAX_PENDING_SESSIONS,
 });
 let authRequiredCache = { value: false, expiresAt: 0 };
+let startupRecovery = Promise.resolve(true);
 
 // Consider the user idle after 60 s without mouse/keyboard input.
 const IDLE_THRESHOLD_SECONDS = 60;
@@ -62,7 +63,10 @@ chrome.runtime.onStartup.addListener(() => {
   log("Browser startup");
   chrome.alarms.create("timelens-api-heartbeat", { periodInMinutes: 1 });
   safeConfigureIdleDetection();
-  initState();
+  startupRecovery = restoreAfterBrowserStartup().then(() => true).catch((error) => {
+    logError("Startup recovery failed:", error);
+    return false;
+  });
   clearApiBaseUrlCache();
   resetManualPortFailureTracking();
   flushPendingSessions();
@@ -88,13 +92,24 @@ async function initState() {
     [STORAGE_KEYS.userActive]:    true,
   });
   log("State initialized");
-  refreshActiveTabSession();
+  await refreshActiveTabSession();
+}
+
+async function restoreAfterBrowserStartup() {
+  const { [STORAGE_KEYS.activeSession]: current } = await chrome.storage.local.get(STORAGE_KEYS.activeSession);
+  if (current) {
+    const observedAt = Number.isFinite(current.lastObservedAt) ? current.lastObservedAt : current.startedAt;
+    await closeSession(current, Math.min(Date.now(), Math.max(current.startedAt, observedAt)));
+  }
+  await initState();
 }
 
 // ── Alarms ────────────────────────────────────────────────────
 chrome.alarms.onAlarm.addListener((alarm) => {
   log("Alarm fired:", alarm.name);
   if (alarm.name === "timelens-api-heartbeat") {
+    void startupRecovery.then((ready) => ready && sessionQueue.checkpoint(Date.now()))
+      .catch((error) => logError("Session checkpoint failed:", error));
     pingApiStatus();
     flushPendingSessions();
   }
@@ -103,6 +118,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 // ── Idle detection ────────────────────────────────────────────
 if (chrome.idle && chrome.idle.onStateChanged) {
   chrome.idle.onStateChanged.addListener(async (newState) => {
+    if (!await startupRecovery) return;
     log("Idle state changed:", newState);
     const isActive = newState === "active";
     await chrome.storage.local.set({ [STORAGE_KEYS.userActive]: isActive });
@@ -120,6 +136,7 @@ if (chrome.idle && chrome.idle.onStateChanged) {
 
 // ── Window focus ──────────────────────────────────────────────
 chrome.windows.onFocusChanged.addListener(async (windowId) => {
+  if (!await startupRecovery) return;
   const focused = windowId !== chrome.windows.WINDOW_ID_NONE;
   log("Window focus changed, focused:", focused, "windowId:", windowId);
   await chrome.storage.local.set({ [STORAGE_KEYS.windowFocused]: focused });
@@ -136,6 +153,7 @@ chrome.windows.onFocusChanged.addListener(async (windowId) => {
 
 // ── Tab events ────────────────────────────────────────────────
 chrome.tabs.onActivated.addListener(async () => {
+  if (!await startupRecovery) return;
   log("Tab activated");
   if (await isTrackingAllowed()) {
     await refreshActiveTabSession();
@@ -145,6 +163,7 @@ chrome.tabs.onActivated.addListener(async () => {
 });
 
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo) => {
+  if (!await startupRecovery) return;
   if (changeInfo.status === "complete" || changeInfo.url) {
     log("Tab updated:", { tabId, status: changeInfo.status });
     if (await isTrackingAllowed()) {
@@ -154,6 +173,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo) => {
 });
 
 chrome.tabs.onRemoved.addListener(async (tabId) => {
+  if (!await startupRecovery) return;
   log("Tab removed:", tabId);
   const { [STORAGE_KEYS.activeSession]: current } = await chrome.storage.local.get(STORAGE_KEYS.activeSession);
   if (current && current.tabId === tabId) {
@@ -162,19 +182,15 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 });
 
 chrome.windows.onRemoved.addListener(async () => {
+  if (!await startupRecovery) return;
   log("Window removed");
   await refreshActiveTabSession();
 });
 
 chrome.runtime.onSuspend.addListener(() => {
   log("Extension suspending");
-  // Fire-and-forget best-effort finalization before service worker unload.
-  void (async () => {
-    const { [STORAGE_KEYS.activeSession]: current } = await chrome.storage.local.get(STORAGE_KEYS.activeSession);
-    if (current) {
-      await closeSession(current, Date.now());
-    }
-  })();
+  void startupRecovery.then((ready) => ready && sessionQueue.checkpoint(Date.now()))
+    .catch((error) => logError("Session checkpoint failed:", error));
 });
 
 // ── Core session logic ────────────────────────────────────────
@@ -221,7 +237,8 @@ async function refreshActiveTabSession() {
   // Only open a new session if there isn't one already for this tab/URL.
   const { [STORAGE_KEYS.activeSession]: afterClose } = await chrome.storage.local.get(STORAGE_KEYS.activeSession);
   if (!afterClose) {
-    const newSession = { ...next, startedAt: Date.now() };
+    const startedAt = Date.now();
+    const newSession = { ...next, startedAt, lastObservedAt: startedAt };
     log("Starting new session:", newSession.url);
     await chrome.storage.local.set({
       [STORAGE_KEYS.activeSession]: newSession,

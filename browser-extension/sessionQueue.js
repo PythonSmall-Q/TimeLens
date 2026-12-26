@@ -43,6 +43,18 @@ export function createSessionQueue(storage, keys, limits) {
     });
   }
 
+  async function checkpoint(observedAt) {
+    return mutate(async () => {
+      const {
+        [keys.activeSession]: active,
+        [keys.windowFocused]: focused,
+        [keys.userActive]: userActive,
+      } = await storage.get([keys.activeSession, keys.windowFocused, keys.userActive]);
+      if (!active || focused === false || userActive === false) return;
+      await storage.set({ [keys.activeSession]: { ...active, lastObservedAt: observedAt } });
+    });
+  }
+
   async function removeSent(record) {
     return mutate(async () => {
       const { [keys.pendingSessions]: pending = [] } = await storage.get(keys.pendingSessions);
@@ -74,5 +86,5 @@ export function createSessionQueue(storage, keys, limits) {
     return flushing;
   }
 
-  return { enqueue, discard, flush };
+  return { enqueue, discard, checkpoint, flush };
 }

@@ -6,6 +6,8 @@ const keys = {
   activeSession: "active",
   recentSessions: "recent",
   pendingSessions: "pending",
+  windowFocused: "focused",
+  userActive: "userActive",
 };
 
 function makeQueue(pending = []) {
@@ -98,4 +100,14 @@ test("does not clear a newer active session when an older close arrives", async 
   await queue.discard(old);
   assert.deepEqual(state.active, current);
   assert.deepEqual(state.pending, []);
+});
+
+test("checkpoints only a focused, active session", async () => {
+  const { state, queue } = makeQueue();
+  state.active = { url: "current", startedAt: 123 };
+  await queue.checkpoint(456);
+  assert.equal(state.active.lastObservedAt, 456);
+  state.userActive = false;
+  await queue.checkpoint(789);
+  assert.equal(state.active.lastObservedAt, 456);
 });
