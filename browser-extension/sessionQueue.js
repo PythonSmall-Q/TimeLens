@@ -1,0 +1,60 @@
+export function createSessionQueue(storage, keys, limits) {
+  let mutation = Promise.resolve();
+  let flushing = null;
+  let flushRequested = false;
+
+  function mutate(operation) {
+    const result = mutation.then(operation);
+    mutation = result.catch((error) => {
+      console.error("[TimeLens BG] Session queue update failed:", error);
+    });
+    return result;
+  }
+
+  async function enqueue(record) {
+    return mutate(async () => {
+      const {
+        [keys.recentSessions]: recent = [],
+        [keys.pendingSessions]: pending = [],
+      } = await storage.get([keys.recentSessions, keys.pendingSessions]);
+      await storage.set({
+        [keys.activeSession]: null,
+        [keys.recentSessions]: [record, ...recent].slice(0, limits.recent),
+        [keys.pendingSessions]: [record, ...pending].slice(0, limits.pending),
+      });
+    });
+  }
+
+  async function removeSent(record) {
+    return mutate(async () => {
+      const { [keys.pendingSessions]: pending = [] } = await storage.get(keys.pendingSessions);
+      const index = pending.findIndex((entry) => JSON.stringify(entry) === JSON.stringify(record));
+      if (index < 0) return;
+      pending.splice(index, 1);
+      await storage.set({ [keys.pendingSessions]: pending });
+    });
+  }
+
+  function flush(send) {
+    if (flushing) {
+      flushRequested = true;
+      return flushing;
+    }
+    flushing = (async () => {
+      try {
+        do {
+          flushRequested = false;
+          const { [keys.pendingSessions]: pending = [] } = await storage.get(keys.pendingSessions);
+          for (const session of pending) {
+            if (await send(session)) await removeSent(session);
+          }
+        } while (flushRequested);
+      } finally {
+        flushing = null;
+      }
+    })();
+    return flushing;
+  }
+
+  return { enqueue, flush };
+}

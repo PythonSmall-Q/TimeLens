@@ -13,6 +13,7 @@
 
 import { getLocale, t } from "./i18n.js";
 import { discoverApiBaseUrl, clearApiBaseUrlCache, resetManualPortFailureTracking } from "./api.js";
+import { createSessionQueue } from "./sessionQueue.js";
 
 function log(...args) {
   console.log("[TimeLens BG]", ...args);
@@ -38,6 +39,10 @@ const STORAGE_KEYS = {
 
 const MAX_RECENT_SESSIONS   = 100;
 const MAX_PENDING_SESSIONS  = 200;
+const sessionQueue = createSessionQueue(chrome.storage.local, STORAGE_KEYS, {
+  recent: MAX_RECENT_SESSIONS,
+  pending: MAX_PENDING_SESSIONS,
+});
 let authRequiredCache = { value: false, expiresAt: 0 };
 
 // Consider the user idle after 60 s without mouse/keyboard input.
@@ -244,21 +249,8 @@ async function closeSession(session, endedAt) {
     locale: getLocale(),
   };
 
-  const {
-    [STORAGE_KEYS.recentSessions]:  existing = [],
-    [STORAGE_KEYS.pendingSessions]: pending  = [],
-  } = await chrome.storage.local.get([STORAGE_KEYS.recentSessions, STORAGE_KEYS.pendingSessions]);
-
-  const recentSessions  = [record, ...existing].slice(0, MAX_RECENT_SESSIONS);
-  const pendingSessions = [record, ...pending ].slice(0, MAX_PENDING_SESSIONS);
-
-  await chrome.storage.local.set({
-    [STORAGE_KEYS.activeSession]:   null,
-    [STORAGE_KEYS.recentSessions]:  recentSessions,
-    [STORAGE_KEYS.pendingSessions]: pendingSessions,
-  });
-
-  log("Session queued for sync. Pending count:", pendingSessions.length);
+  await sessionQueue.enqueue(record);
+  log("Session queued for sync");
   await flushPendingSessions();
 }
 
@@ -341,24 +333,7 @@ async function detectBrowserName() {
 }
 
 async function flushPendingSessions() {
-  const { [STORAGE_KEYS.pendingSessions]: pending = [] } = await chrome.storage.local.get(STORAGE_KEYS.pendingSessions);
-  log("flushPendingSessions:", pending.length, "pending");
-  if (!pending.length) {
-    return;
-  }
-
-  const remaining = [];
-  for (const session of pending) {
-    const ok = await syncSessionToDesktop(session);
-    if (!ok) {
-      remaining.push(session);
-    }
-  }
-
-  await chrome.storage.local.set({
-    [STORAGE_KEYS.pendingSessions]: remaining,
-  });
-  log("flushPendingSessions complete, remaining:", remaining.length);
+  await sessionQueue.flush(syncSessionToDesktop);
 }
 
 async function syncSessionToDesktop(session) {

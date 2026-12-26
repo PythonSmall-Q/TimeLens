@@ -1,0 +1,89 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createSessionQueue } from "../sessionQueue.js";
+
+const keys = {
+  activeSession: "active",
+  recentSessions: "recent",
+  pendingSessions: "pending",
+};
+
+function makeQueue(pending = []) {
+  const state = { pending, recent: [], active: {} };
+  const storage = {
+    async get(requested) {
+      return Object.fromEntries(
+        (Array.isArray(requested) ? requested : [requested])
+          .map((key) => [key, structuredClone(state[key])]),
+      );
+    },
+    async set(values) { Object.assign(state, structuredClone(values)); },
+  };
+  return { state, queue: createSessionQueue(storage, keys, { recent: 100, pending: 200 }) };
+}
+
+test("keeps a newly queued session when another session is being sent", async () => {
+  const first = { url: "first" };
+  const second = { url: "second" };
+  const { state, queue } = makeQueue([first]);
+  let release;
+  let started;
+  const startedPromise = new Promise((resolve) => { started = resolve; });
+  const calls = [];
+  const send = async (session) => {
+    calls.push(session.url);
+    if (session.url === "first") {
+      started();
+      await new Promise((resolve) => { release = resolve; });
+    }
+    return true;
+  };
+  const initialFlush = queue.flush(send);
+  await startedPromise;
+  await queue.enqueue(second);
+  const concurrentFlush = queue.flush(send);
+  release();
+  await Promise.all([initialFlush, concurrentFlush]);
+  assert.deepEqual(calls, ["first", "second"]);
+  assert.deepEqual(state.pending, []);
+  assert.deepEqual(state.recent, [second]);
+});
+
+test("concurrent flushes do not send a pending session twice", async () => {
+  const { state, queue } = makeQueue([{ url: "first" }]);
+  let release;
+  let started;
+  const startedPromise = new Promise((resolve) => { started = resolve; });
+  let calls = 0;
+  const send = async () => {
+    calls += 1;
+    started();
+    await new Promise((resolve) => { release = resolve; });
+    return true;
+  };
+  const first = queue.flush(send);
+  await startedPromise;
+  const second = queue.flush(send);
+  release();
+  await Promise.all([first, second]);
+  assert.equal(calls, 1);
+  assert.deepEqual(state.pending, []);
+});
+
+test("retains failed sessions and removes only successfully sent sessions", async () => {
+  const failed = { url: "failed" };
+  const sent = { url: "sent" };
+  const { state, queue } = makeQueue([failed, sent]);
+  await queue.flush(async (session) => session.url === "sent");
+  assert.deepEqual(state.pending, [failed]);
+});
+
+test("serializes concurrent enqueues without losing either session", async () => {
+  const { state, queue } = makeQueue();
+  await Promise.all([
+    queue.enqueue({ url: "first" }),
+    queue.enqueue({ url: "second" }),
+  ]);
+  assert.deepEqual(state.pending.map((session) => session.url), ["second", "first"]);
+  assert.deepEqual(state.recent.map((session) => session.url), ["second", "first"]);
+});

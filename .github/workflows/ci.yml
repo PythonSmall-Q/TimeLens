@@ -39,6 +39,9 @@ jobs:
       - name: Unit tests
         run: npm test
 
+      - name: Browser extension tests
+        run: npm test --prefix browser-extension
+
   rust:
     name: Rust check & test
     runs-on: ubuntu-latest
