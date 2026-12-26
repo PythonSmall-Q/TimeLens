@@ -6,7 +6,7 @@
     "lint": "web-ext lint --source-dir .",
     "build": "web-ext build --source-dir . --artifacts-dir dist --overwrite-dest",
     "build:firefox": "web-ext build --source-dir . --artifacts-dir dist --overwrite-dest --filename timelens-{version}-firefox.zip",
-    "build:chrome": "node scripts/build-chrome.js"
+    "build:chrome": "web-ext build --source-dir . --artifacts-dir dist --overwrite-dest --filename timelens-{version}-chrome.zip --ignore-files \"dist/**\" \"package*.json\" \".web-ext-config.json\" \"scripts/**\" \"*.md\" \".git/**\" \"node_modules/**\""
   },
   "devDependencies": {
     "web-ext": "^10.10.0"

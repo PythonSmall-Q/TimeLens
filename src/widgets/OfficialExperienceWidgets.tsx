@@ -1,19 +1,32 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentProfileId, readWidgetPresets, type WidgetLayoutPreset } from "@/pages/WidgetCenter/widgetExperience";
 import type { FocusSession, WidgetRuntimeHealth } from "@/types";
 import { useWidgetClient } from "@/hooks/useWidgetClient";
+import { useSettingsStore } from "@/stores/settingsStore";
+import { useVisualStyleStore } from "@/stores/visualStyleStore";
+import { getSkinPalette, type SkinPaletteId } from "@/utils/skinPalettes";
 
 export function SkinPreviewWidget() {
-  const { t } = useTranslation("widgets");
-  const [palette, setPalette] = useState("default");
+  const { t } = useTranslation(["widgets", "settings"]);
+  const savedPalette = useSettingsStore((state) => state.skinPalette);
+  const customColors = useVisualStyleStore((state) => state.visualStyle.mode === "custom");
+  const [palette, setPalette] = useState(savedPalette);
+  useEffect(() => setPalette(savedPalette), [savedPalette]);
   useEffect(() => {
-    const update = () => setPalette(localStorage.getItem("timelens-settings")?.includes("skinPalette") ? "custom" : "default");
-    update();
-    window.addEventListener("storage", update);
-    return () => window.removeEventListener("storage", update);
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void listen<{ skinPalette?: SkinPaletteId }>("timelens-skin-changed", ({ payload }) => {
+      if (payload?.skinPalette) setPalette(getSkinPalette(payload.skinPalette).id);
+    }).then((cleanup) => {
+      if (disposed) cleanup();
+      else unlisten = cleanup;
+    }).catch((error: unknown) => console.error("Failed to listen for skin changes", error));
+    return () => { disposed = true; unlisten?.(); };
   }, []);
-  return <div className="h-full p-4 space-y-3"><h2 className="text-sm font-semibold">{t("skinPreview.title")}</h2><div className="rounded-lg border border-surface-border p-4" style={{ background: "var(--surface-raised)" }}><p className="text-xs text-text-muted">{t("skinPreview.palette")}</p><p className="text-lg font-semibold">{palette}</p></div></div>;
+  const paletteName = customColors ? t("settings:visualStudio.modes.custom") : t(`settings:skin.palettes.${getSkinPalette(palette).id}`);
+  return <div className="h-full p-4 space-y-3"><h2 className="text-sm font-semibold">{t("skinPreview.title")}</h2><div className="rounded-lg border border-surface-border bg-surface-card p-4"><p className="text-xs text-text-muted">{t("skinPreview.palette")}</p><p className="text-lg font-semibold">{paletteName}</p></div></div>;
 }
 
 export function LayoutSwitcherWidget() {
@@ -34,8 +47,16 @@ export function WidgetHealthWidget({ widgetId }: { widgetId: string }) {
 export function FocusStreakWidget({ widgetId }: { widgetId: string }) {
   const { t } = useTranslation("widgets");
   const client = useWidgetClient({ widgetId, widgetType: "focus-streak" });
-  const [sessions, setSessions] = useState<FocusSession[]>([]);
-  // The previous unbounded listFocusSessions() returned every session; use a full-range window to keep that behavior.
-  useEffect(() => { void client.query<FocusSession[]>("sessions", { start_at: "1970-01-01T00:00:00", end_at: "9999-12-31T23:59:59" }).then(setSessions).catch(() => setSessions([])); }, [client, widgetId]);
-  return <div className="h-full p-4 space-y-3"><h2 className="text-sm font-semibold">{t("focusStreak.title")}</h2><p className="text-3xl font-bold text-accent-blue">{sessions.length}</p><p className="text-xs text-text-muted">{t("focusStreak.sessions")}</p></div>;
+  const [sessions, setSessions] = useState<FocusSession[] | null>(null);
+  useEffect(() => {
+    let disposed = false;
+    void client.query<FocusSession[]>("sessions", { start_at: "1970-01-01T00:00:00", end_at: "9999-12-31T23:59:59" }).then((result) => {
+      if (!disposed) setSessions(result.filter((session) => session.ended_at !== null));
+    }).catch((error: unknown) => {
+      console.error("Failed to load focus sessions", error);
+      if (!disposed) setSessions(null);
+    });
+    return () => { disposed = true; };
+  }, [client]);
+  return <div className="h-full p-4 space-y-3"><h2 className="text-sm font-semibold">{t("focusStreak.title")}</h2><p className="text-3xl font-bold text-accent-blue">{sessions ? sessions.length : t("widgetHealth.unavailable")}</p><p className="text-xs text-text-muted">{t("focusStreak.sessions")}</p></div>;
 }

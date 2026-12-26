@@ -5,16 +5,17 @@ import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 import enCommon from "@/i18n/locales/en/common.json";
 import enWidgets from "@/i18n/locales/en/widgets.json";
+import enSettings from "@/i18n/locales/en/settings.json";
 
 // Initialize a lightweight i18n instance for widget tests.
 i18n.use(initReactI18next).init({
   resources: {
-    en: { common: enCommon, widgets: enWidgets },
+    en: { common: enCommon, widgets: enWidgets, settings: enSettings },
   },
   lng: "en",
   fallbackLng: "en",
   defaultNS: "common",
-  ns: ["common", "widgets"],
+  ns: ["common", "widgets", "settings"],
   interpolation: { escapeValue: false },
 });
 

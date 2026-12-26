@@ -18,7 +18,7 @@ interface Props {
   widgetId: string;
 }
 
-export default function TimerWidget({ widgetId: _widgetId }: Props) {
+export default function TimerWidget({ widgetId }: Props) {
   const { t } = useTranslation("widgets");
   const [mode, setMode] = useState<Mode>("pomodoro");
   const [phase, setPhase] = useState<Phase>("work");
@@ -26,13 +26,17 @@ export default function TimerWidget({ widgetId: _widgetId }: Props) {
   const [elapsed, setElapsed] = useState(0);       // for stopwatch
   const [remaining, setRemaining] = useState(POMODORO_WORK); // for countdown/pomodoro
   const [customMin, setCustomMin] = useState(() => {
-    const saved = localStorage.getItem("timelens-timer-last-preset");
+    const saved = localStorage.getItem(`${widgetId}-timer-last-preset`) ?? localStorage.getItem("timelens-timer-last-preset");
     const parsed = saved ? Number(saved) : 0;
     return PRESETS.includes(parsed) ? parsed : 25;
   });
+  const [customInput, setCustomInput] = useState(String(customMin));
   const [notification, setNotification] = useState("");
 
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const phaseTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inputMinutes = Number(customInput);
+  const validDuration = customInput.trim() !== "" && Number.isInteger(inputMinutes) && inputMinutes >= 1 && inputMinutes <= 999;
 
   useEffect(() => {
     const ensureWindowSize = async () => {
@@ -62,6 +66,10 @@ export default function TimerWidget({ widgetId: _widgetId }: Props) {
 
   const reset = useCallback(() => {
     clearTimer();
+    if (phaseTimeoutRef.current) {
+      clearTimeout(phaseTimeoutRef.current);
+      phaseTimeoutRef.current = null;
+    }
     setRunning(false);
     setElapsed(0);
     setNotification("");
@@ -74,6 +82,10 @@ export default function TimerWidget({ widgetId: _widgetId }: Props) {
     reset();
   }, [mode, phase, reset]);
 
+  useEffect(() => () => {
+    if (phaseTimeoutRef.current) clearTimeout(phaseTimeoutRef.current);
+  }, []);
+
   useEffect(() => {
     if (!running) {
       clearTimer();
@@ -84,38 +96,40 @@ export default function TimerWidget({ widgetId: _widgetId }: Props) {
       if (mode === "stopwatch") {
         setElapsed((e) => e + 1);
       } else {
-        setRemaining((r) => {
-          if (r <= 1) {
-            clearTimer();
-            setRunning(false);
-            if (mode === "pomodoro") {
-              const nextPhase: Phase = phase === "work" ? "break" : "work";
-              setNotification(
-                phase === "work" ? t("timer.pomodoroComplete") : t("timer.breakComplete")
-              );
-              setTimeout(() => {
-                setPhase(nextPhase);
-                setNotification("");
-              }, 4000);
-            } else {
-              setNotification("Time's up!");
-            }
-            return 0;
-          }
-          return r - 1;
-        });
+        setRemaining((r) => Math.max(0, r - 1));
       }
     }, 1000);
 
     return clearTimer;
-  }, [running, mode, phase, t]);
+  }, [running, mode]);
 
-  const toggle = () => setRunning((r) => !r);
+  useEffect(() => {
+    if (!running || mode === "stopwatch" || remaining !== 0) return;
+    clearTimer();
+    setRunning(false);
+    if (mode === "pomodoro") {
+      const nextPhase: Phase = phase === "work" ? "break" : "work";
+      setNotification(phase === "work" ? t("timer.pomodoroComplete") : t("timer.breakComplete"));
+      phaseTimeoutRef.current = setTimeout(() => {
+        phaseTimeoutRef.current = null;
+        setPhase(nextPhase);
+        setNotification("");
+      }, 4000);
+    } else {
+      setNotification(t("timer.countdownComplete"));
+    }
+  }, [running, remaining, mode, phase, t]);
+
+  const toggle = () => {
+    if (!running && mode !== "stopwatch" && remaining === 0) reset();
+    setRunning((r) => !r);
+  };
 
   const applyPreset = (minutes: number) => {
     setCustomMin(minutes);
+    setCustomInput(String(minutes));
     setRemaining(minutes * 60);
-    localStorage.setItem("timelens-timer-last-preset", String(minutes));
+    localStorage.setItem(`${widgetId}-timer-last-preset`, String(minutes));
   };
 
   const displaySeconds = mode === "stopwatch" ? elapsed : remaining;
@@ -219,21 +233,27 @@ export default function TimerWidget({ widgetId: _widgetId }: Props) {
               type="number"
               min={1}
               max={999}
-              value={customMin}
+              value={customInput}
               onChange={(e) => {
-                const min = Number(e.target.value);
-                setCustomMin(min);
-                setRemaining(min * 60);
-                if (PRESETS.includes(min)) {
-                  localStorage.setItem("timelens-timer-last-preset", String(min));
+                const value = e.target.value;
+                const min = Number(value);
+                setCustomInput(value);
+                if (value.trim() !== "" && Number.isInteger(min) && min >= 1 && min <= 999) {
+                  setCustomMin(min);
+                  setRemaining(min * 60);
+                  if (PRESETS.includes(min)) {
+                    localStorage.setItem(`${widgetId}-timer-last-preset`, String(min));
+                  }
                 }
               }}
               className="ui-field w-20 text-center"
               title={t("timer.minutes")}
               aria-label={t("timer.minutes")}
+              aria-invalid={!validDuration}
             />
             <span className="text-text-muted text-xs">{t("timer.minutes")}</span>
           </div>
+          {!validDuration && <p role="alert" className="text-center text-xs text-accent-red">{t("timer.invalidDuration")}</p>}
         </div>
       )}
 
@@ -272,6 +292,8 @@ export default function TimerWidget({ widgetId: _widgetId }: Props) {
       <div className="flex items-center justify-center gap-2.5 mt-1 pt-1 shrink-0">
         <button
           onClick={reset}
+          aria-label={t("timer.reset")}
+          title={t("timer.reset")}
           className="p-2 rounded-full text-text-muted hover:text-text-primary
                      hover:bg-surface-hover transition-colors"
         >
@@ -279,6 +301,7 @@ export default function TimerWidget({ widgetId: _widgetId }: Props) {
         </button>
         <button
           onClick={toggle}
+          disabled={(!running && mode === "countdown" && !validDuration) || (mode === "pomodoro" && !!notification)}
           className="px-5 py-1.5 rounded-full bg-accent-blue hover:bg-accent-glow
                      text-white text-sm font-medium transition-colors flex items-center gap-1.5"
         >

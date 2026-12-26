@@ -17,7 +17,7 @@ The browser extension runs as a Manifest V3 service-worker extension. It records
 | **Offline Buffering** | Sessions are queued locally when the desktop app is offline and flushed automatically once it comes back. |
 | **Popup Dashboard** | Click the toolbar icon to see today's top domains, recent sessions, and the connection status to TimeLens. |
 | **Multi-language UI** | Built-in English and Simplified Chinese support, matching the desktop app's locale. |
-| **Chrome & Firefox** | Packaged for both Chromium-based browsers and Firefox (see `scripts/build-chrome.js`). |
+| **Chrome & Firefox** | Build commands are provided for Chromium-based browsers and Firefox. |
 
 ## Architecture
 
@@ -30,7 +30,6 @@ browser-extension/
 ├── i18n.js                # Lightweight i18n helper
 ├── _locales/              # Locale strings (en, zh_CN)
 ├── icons/                 # Extension icons
-└── scripts/               # Build helpers
 ```
 
 - **`background.js`** handles `tabs`, `windows`, `idle`, and `alarms` events, maintains the active session in `chrome.storage.local`, and POSTs completed sessions to the desktop API.
@@ -75,7 +74,7 @@ npm run build:chrome
 | **离线缓冲** | 桌面端离线时，会话数据先在本地排队缓存，待桌面端恢复后自动批量上报。 |
 | **弹出面板** | 点击工具栏图标，即可查看今日热门域名、近期会话记录以及与 TimeLens 的连接状态。 |
 | **多语言界面** | 内置英文与简体中文支持，与桌面端语言设置保持一致。 |
-| **Chrome & Firefox** | 同时支持 Chromium 内核浏览器与 Firefox（参见 `scripts/build-chrome.js`）。 |
+| **Chrome & Firefox** | 提供 Chromium 内核浏览器与 Firefox 的构建命令。 |
 
 ## 架构
 
@@ -88,7 +87,6 @@ browser-extension/
 ├── i18n.js                # 轻量国际化辅助模块
 ├── _locales/              # 本地化字符串（en、zh_CN）
 ├── icons/                 # 扩展图标
-└── scripts/               # 构建脚本
 ```
 
 - **`background.js`** 负责处理 `tabs`、`windows`、`idle` 和 `alarms` 事件，将当前会话保存在 `chrome.storage.local` 中，并通过 POST 请求将已完成的会话发送至桌面端 API。

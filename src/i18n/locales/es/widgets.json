@@ -137,6 +137,8 @@
     "delete": "Delete todo"
   },
   "timer": {
+    "invalidDuration": "Enter a whole number of minutes from 1 to 999.",
+    "countdownComplete": "Time is up!",
     "title": "Timer",
     "pomodoro": "Pomodoro",
     "countdown": "Countdown",
