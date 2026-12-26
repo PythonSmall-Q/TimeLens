@@ -105,3 +105,23 @@ test("retries the manual port when a fallback is cached until startup", async ()
   now += 60_000;
   assert.equal(await api.discoverApiBaseUrl(), "http://127.0.0.1:50151");
 });
+
+test("does not restore an outdated connection after settings change during discovery", async () => {
+  let releaseOldRequest;
+  let oldRequestStarted;
+  const started = new Promise((resolve) => { oldRequestStarted = resolve; });
+  globalThis.fetch = async (url) => {
+    if (url.includes(":50151/")) {
+      oldRequestStarted();
+      await new Promise((resolve) => { releaseOldRequest = resolve; });
+    }
+    return { ok: true, json: async () => ({ version: "2.3.2" }) };
+  };
+  const pending = api.discoverApiBaseUrl();
+  await started;
+  settings = { "timelens.apiPort": 50152 };
+  storageChange({ "timelens.apiPort": { oldValue: 50151, newValue: 50152 } }, "local");
+  releaseOldRequest();
+  assert.equal(await pending, "http://127.0.0.1:50152");
+  assert.equal(await api.discoverApiBaseUrl(), "http://127.0.0.1:50152");
+});

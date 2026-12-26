@@ -12,6 +12,7 @@ const MANUAL_PORT_RETRY_MS = 60_000;
 const MANUAL_PORT_FAILURE_THRESHOLD = 5;
 
 let discoveredApiBaseCache = null;
+let cacheGeneration = 0;
 let manualPortFailureCount = 0;
 let manualPortDisabledUntil = 0;
 
@@ -55,6 +56,7 @@ async function getConnectionSettings() {
  */
 export async function discoverApiBaseUrl() {
   const now = Date.now();
+  const generation = cacheGeneration;
   if (discoveredApiBaseCache && discoveredApiBaseCache.expiresAt > now) {
     log("Using cached API base URL:", discoveredApiBaseCache.value, "expires in", discoveredApiBaseCache.expiresAt - now, "ms");
     return discoveredApiBaseCache.value;
@@ -62,6 +64,7 @@ export async function discoverApiBaseUrl() {
 
   log("Discovering API base URL...");
   const { manualPort, cacheMode, cacheSeconds } = await getConnectionSettings();
+  if (generation !== cacheGeneration) return discoverApiBaseUrl();
   const cacheMs = cacheMode === "startup" ? Number.MAX_SAFE_INTEGER : Math.max(0, cacheSeconds) * 1000;
   log("Cache mode:", cacheMode, "cacheMs:", cacheMs);
 
@@ -98,8 +101,10 @@ export async function discoverApiBaseUrl() {
       const response = await fetch(`${baseUrl}/api/status`, {
         signal: controller.signal,
       });
+      if (generation !== cacheGeneration) return discoverApiBaseUrl();
       if (response.ok) {
         const data = await response.json();
+        if (generation !== cacheGeneration) return discoverApiBaseUrl();
         if (data && typeof data.version === "string") {
           log("API found on port", port, "version:", data.version);
           if (port === manualPort) {
@@ -122,6 +127,7 @@ export async function discoverApiBaseUrl() {
     } finally {
       clearTimeout(timeout);
     }
+    if (generation !== cacheGeneration) return discoverApiBaseUrl();
     if (port === manualPort && manualPortAllowed) {
       manualPortFailureCount += 1;
       logWarn("Manual port", manualPort, "failed; count:", manualPortFailureCount, "/", MANUAL_PORT_FAILURE_THRESHOLD);
@@ -145,6 +151,7 @@ export function getApiBaseUrl() {
 
 export function clearApiBaseUrlCache() {
   log("Clearing API base URL cache");
+  cacheGeneration += 1;
   discoveredApiBaseCache = null;
 }
 
