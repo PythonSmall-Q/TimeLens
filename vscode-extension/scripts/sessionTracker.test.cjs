@@ -1,0 +1,63 @@
+const { test, afterEach } = require("node:test");
+const assert = require("node:assert/strict");
+const Module = require("node:module");
+
+const vscode = {
+  workspace: {
+    getConfiguration: () => ({
+      get: (name, fallback) => name === "bridgeKey" ? "test-key-placeholder" : fallback,
+    }),
+  },
+  window: {},
+};
+const originalLoad = Module._load;
+Module._load = function (request, ...args) {
+  return request === "vscode" ? vscode : originalLoad.call(this, request, ...args);
+};
+const api = require("../dist/api/timelensApi.js");
+const { SessionTracker } = require("../dist/sessionTracker.js");
+Module._load = originalLoad;
+
+const originalPost = api.postVsCodeSession;
+afterEach(() => { api.postVsCodeSession = originalPost; });
+
+const payload = (duration) => ({
+  session_id: "session-1",
+  started_at: "2026-01-01T00:00:00.000Z",
+  ended_at: "2026-01-01T00:00:10.000Z",
+  duration_seconds: duration,
+});
+
+test("overlapping flushes preserve an updated in-flight snapshot", async () => {
+  let release;
+  let notifyStarted;
+  const started = new Promise((resolve) => { notifyStarted = resolve; });
+  const calls = [];
+  api.postVsCodeSession = async (_url, session) => {
+    calls.push(session.duration_seconds);
+    if (calls.length === 1) {
+      notifyStarted();
+      await new Promise((resolve) => { release = resolve; });
+    }
+  };
+  const logs = [];
+  const tracker = new SessionTracker({}, { appendLine: (line) => logs.push(line) });
+  tracker.enqueueOrReplacePayload(payload(10));
+  const first = tracker.flushPending();
+  await started;
+  tracker.enqueueOrReplacePayload(payload(20));
+  const second = tracker.flushPending();
+  release();
+  await Promise.all([first, second]);
+  assert.deepEqual(calls, [10, 20]);
+  assert.equal(tracker.getQueueSize(), 0);
+  assert.equal(logs.some((line) => line.includes("test-key-placeholder")), false);
+});
+
+test("failed posts remain queued for a later retry", async () => {
+  api.postVsCodeSession = async () => { throw new Error("offline"); };
+  const tracker = new SessionTracker({});
+  tracker.enqueueOrReplacePayload(payload(10));
+  await tracker.flushPending();
+  assert.equal(tracker.getQueueSize(), 1);
+});

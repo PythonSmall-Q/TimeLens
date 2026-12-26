@@ -23,6 +23,7 @@ export class SessionTracker {
   private currentSession: SessionDraft | null = null;
   private tickTimer: NodeJS.Timeout | null = null;
   private flushTimer: NodeJS.Timeout | null = null;
+  private flushInFlight: Promise<void> | null = null;
   private lastActiveAt: Date | null = null;
 
   constructor(
@@ -218,7 +219,16 @@ export class SessionTracker {
     this.pendingQueue.push(payload);
   }
 
-  private async flushPending(): Promise<void> {
+  private flushPending(): Promise<void> {
+    if (!this.flushInFlight) {
+      this.flushInFlight = this.drainPending().finally(() => {
+        this.flushInFlight = null;
+      });
+    }
+    return this.flushInFlight;
+  }
+
+  private async drainPending(): Promise<void> {
     if (!this.enabled()) {
       this.pendingQueue.length = 0;
       return;
@@ -229,7 +239,7 @@ export class SessionTracker {
     
     if (this.pendingQueue.length > 0) {
       this.appendLog(`Flushing ${this.pendingQueue.length} pending session(s) to ${apiBaseUrl}`);
-      this.appendLog(`Bridge key configured: ${bridgeKey ? "yes (" + bridgeKey.slice(0, 4) + "…)" : "NO"}`);
+      this.appendLog(`Bridge key configured: ${bridgeKey ? "yes" : "NO"}`);
     }
 
     while (this.pendingQueue.length > 0) {
@@ -238,7 +248,9 @@ export class SessionTracker {
         this.appendLog(`POST /api/vscode/sessions  session_id=${head.session_id}  duration=${head.duration_seconds}s`);
         await postVsCodeSession(apiBaseUrl, head, bridgeKey);
         this.appendLog(`  → OK`);
-        this.pendingQueue.shift();
+        if (this.pendingQueue[0] === head) {
+          this.pendingQueue.shift();
+        }
       } catch (err) {
         const errorMsg = err instanceof Error ? err.message : String(err);
         this.appendLog(`  → ERROR: ${errorMsg}`);

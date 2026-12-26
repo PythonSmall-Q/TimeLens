@@ -33,6 +33,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Browser session queue** — preserve newly captured sessions during synchronization, avoid duplicate records from overlapping events, and keep tab tracking responsive while syncing.
 - **Browser tab tracking** — ignore background-tab updates when choosing the tracked tab and preserve active sessions when another browser window closes.
 - **Browser worker lifecycle** — keep active sessions across background suspension, recover interrupted sessions using their last saved observation, and respect focus and idle state on startup.
+- **VS Code session sync** — retain updated snapshots during an in-flight send and avoid logging bridge-key fragments.
 
 ## [2.3.1] - 2026-12-26
 

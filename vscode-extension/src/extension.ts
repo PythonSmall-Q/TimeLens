@@ -182,7 +182,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const startupApiBase = vscode.workspace.getConfiguration("timelens").get<string>("apiBaseUrl", "http://127.0.0.1:49152");
   const startupEnabled = vscode.workspace.getConfiguration("timelens").get<boolean>("enabled", true);
   const startupLevel = vscode.workspace.getConfiguration("timelens").get<string>("trackingLevel", "standard");
-  outputChannel?.appendLine(`[${new Date().toISOString()}] Config: apiBaseUrl=${startupApiBase}, enabled=${startupEnabled}, level=${startupLevel}, bridgeKey=${startupBridgeKey ? "set (" + startupBridgeKey.slice(0, 4) + "\u2026)" : "NOT SET"}`);
+  outputChannel?.appendLine(`[${new Date().toISOString()}] Config: apiBaseUrl=${startupApiBase}, enabled=${startupEnabled}, level=${startupLevel}, bridgeKey=${startupBridgeKey ? "set" : "NOT SET"}`);
 
   updateStatusBar();
 

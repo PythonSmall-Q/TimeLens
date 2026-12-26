@@ -42,6 +42,12 @@ jobs:
       - name: Browser extension tests
         run: npm test --prefix browser-extension
 
+      - name: Install VS Code extension dependencies
+        run: npm ci --prefix vscode-extension
+
+      - name: VS Code extension tests
+        run: npm test --prefix vscode-extension
+
   rust:
     name: Rust check & test
     runs-on: ubuntu-latest

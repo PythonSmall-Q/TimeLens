@@ -67,6 +67,7 @@ See [VSCODE_EXTENSION_SETUP.md](./VSCODE_EXTENSION_SETUP.md) for detailed setup 
 ```bash
 npm install
 npm run build
+npm test
 ```
 
 ## Package VSIX
