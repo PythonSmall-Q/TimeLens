@@ -47,11 +47,35 @@ test("overlapping flushes preserve an updated in-flight snapshot", async () => {
   await started;
   tracker.enqueueOrReplacePayload(payload(20));
   const second = tracker.flushPending();
+  assert.deepEqual(calls, [10]);
   release();
   await Promise.all([first, second]);
   assert.deepEqual(calls, [10, 20]);
   assert.equal(tracker.getQueueSize(), 0);
-  assert.equal(logs.some((line) => line.includes("test-key-placeholder")), false);
+  assert.equal(logs.some((line) => line.includes("test")), false);
+});
+
+test("sends a newer snapshot after the in-flight snapshot completes", async () => {
+  let release;
+  let notifyStarted;
+  const started = new Promise((resolve) => { notifyStarted = resolve; });
+  const calls = [];
+  api.postVsCodeSession = async (_url, session) => {
+    calls.push(session.duration_seconds);
+    if (calls.length === 1) {
+      notifyStarted();
+      await new Promise((resolve) => { release = resolve; });
+    }
+  };
+  const tracker = new SessionTracker({});
+  tracker.enqueueOrReplacePayload(payload(10));
+  const flush = tracker.flushPending();
+  await started;
+  tracker.enqueueOrReplacePayload(payload(20));
+  release();
+  await flush;
+  assert.deepEqual(calls, [10, 20]);
+  assert.equal(tracker.getQueueSize(), 0);
 });
 
 test("failed posts remain queued for a later retry", async () => {
