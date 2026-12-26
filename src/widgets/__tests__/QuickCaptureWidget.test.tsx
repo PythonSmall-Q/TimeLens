@@ -1,12 +1,14 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { mockTauriApi, renderWithProviders, resetWidgetMocks } from "./test-utils";
 import QuickCaptureWidget from "../QuickCaptureWidget";
+import { readCapturedNotes } from "../quickCaptureNotes";
 
 describe("QuickCaptureWidget", () => {
   beforeEach(() => {
     resetWidgetMocks();
+    localStorage.clear();
   });
 
   it("renders in todo mode", async () => {
@@ -48,5 +50,37 @@ describe("QuickCaptureWidget", () => {
       scope: "todo:write",
       payload: { action: "add", content: "Quick task" },
     });
+  });
+
+  it("persists captured notes for note widgets opened later", async () => {
+    mockTauriApi.getAllWidgets.mockResolvedValueOnce([
+      { id: "note-one", widget_type: "note" },
+      { id: "clock-one", widget_type: "clock" },
+    ]);
+    renderWithProviders(<QuickCaptureWidget widgetId="capture-test" />);
+    await userEvent.click(screen.getByRole("button", { name: "Note" }));
+    await userEvent.type(screen.getByPlaceholderText("Jot a quick note…"), "Offline capture");
+    await userEvent.click(screen.getByRole("button", { name: "Save note" }));
+    expect(readCapturedNotes()).toEqual([expect.objectContaining({ content: "Offline capture", targets: ["note-one"] })]);
+    expect(mockTauriApi.emit).toHaveBeenCalledWith(
+      "timelens-notes-changed",
+      expect.objectContaining({ source: "capture-test", content: "Offline capture" }),
+    );
+  });
+
+  it("does not leave a saved todo available for duplicate submission when notification fails", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockTauriApi.widgetGatewayRequest.mockResolvedValue({
+      request_id: "r1", status: "success", payload: { id: 1, content: "Task", done: false },
+    });
+    mockTauriApi.emit.mockRejectedValueOnce(new Error("notification failed"));
+    renderWithProviders(<QuickCaptureWidget widgetId="capture-test" />);
+    const input = screen.getByPlaceholderText("Add a quick task…");
+    await userEvent.type(input, "Task");
+    await userEvent.click(screen.getByRole("button", { name: "Add todo" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Saved, but other windows could not be notified.");
+    expect(input).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Add todo" })).toBeDisabled();
+    error.mockRestore();
   });
 });

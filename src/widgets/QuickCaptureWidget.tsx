@@ -1,10 +1,12 @@
-import { useState, useRef, useCallback } from "react";
+import { useState, useRef, useCallback, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { emit } from "@tauri-apps/api/event";
 import { X, Check, StickyNote, ListTodo } from "lucide-react";
 import { useWidgetErrorReporter } from "@/hooks/useWidgetErrorReporter";
 import { useWidgetClient } from "@/hooks/useWidgetClient";
+import * as api from "@/services/tauriApi";
+import { saveCapturedNote } from "./quickCaptureNotes";
 import clsx from "clsx";
 
 interface Props {
@@ -13,14 +15,6 @@ interface Props {
 
 type CaptureMode = "todo" | "note";
 
-function saveQuickCaptureNote(widgetId: string, text: string) {
-  const key = `${widgetId}-quick-notes`;
-  const raw = localStorage.getItem(key);
-  const items = raw ? JSON.parse(raw) as string[] : [];
-  items.unshift(text);
-  localStorage.setItem(key, JSON.stringify(items.slice(0, 50)));
-}
-
 export default function QuickCaptureWidget({ widgetId }: Props) {
   const { t } = useTranslation(["widgets", "common"]);
   useWidgetErrorReporter(widgetId);
@@ -28,9 +22,15 @@ export default function QuickCaptureWidget({ widgetId }: Props) {
   const [mode, setMode] = useState<CaptureMode>("todo");
   const [text, setText] = useState("");
   const [saved, setSaved] = useState(false);
+  const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const resetSaved = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const submittingRef = useRef(false);
+  useEffect(() => () => {
+    if (resetSaved.current) clearTimeout(resetSaved.current);
+  }, []);
 
   const flashSaved = useCallback(() => {
     setSaved(true);
@@ -40,24 +40,41 @@ export default function QuickCaptureWidget({ widgetId }: Props) {
 
   const submit = useCallback(async () => {
     const content = text.trim();
-    if (!content) return;
+    if (!content || submittingRef.current) return;
+    submittingRef.current = true;
+    setSubmitting(true);
+    setError("");
     try {
+      let eventName: string;
+      let detail: Record<string, unknown>;
       if (mode === "todo") {
         await client.addTodo(content);
-        window.dispatchEvent(new CustomEvent("timelens-todos-changed"));
-        await emit("timelens-todos-changed", { source: widgetId });
+        eventName = "timelens-todos-changed";
+        detail = { source: widgetId };
       } else {
-        saveQuickCaptureNote(widgetId, content);
-        window.dispatchEvent(new CustomEvent("timelens-notes-changed", { detail: { content } }));
-        await emit("timelens-notes-changed", { source: widgetId, content });
+        const widgets = await api.getAllWidgets();
+        const note = saveCapturedNote(content, widgets.filter((widget) => widget.widget_type === "note").map((widget) => widget.id));
+        eventName = "timelens-notes-changed";
+        detail = { source: widgetId, ...note };
       }
       setText("");
       flashSaved();
       textareaRef.current?.focus();
+      window.dispatchEvent(new CustomEvent(eventName, { detail }));
+      try {
+        await emit(eventName, detail);
+      } catch (err) {
+        console.error("Failed to synchronize quick capture", err);
+        setError(t("quickCapture.syncFailed"));
+      }
     } catch (err) {
       console.error(err);
+      setError(t("quickCapture.saveFailed"));
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
     }
-  }, [mode, text, widgetId, flashSaved, client]);
+  }, [mode, text, widgetId, flashSaved, client, t]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
@@ -118,7 +135,9 @@ export default function QuickCaptureWidget({ widgetId }: Props) {
 
       <div className="mt-3 flex items-center justify-between">
         <span className="text-[11px] text-text-muted">
-          {saved ? (
+          {error ? (
+            <span role="alert" className="text-accent-red">{error}</span>
+          ) : saved ? (
             <span className="text-accent-green flex items-center gap-1">
               <Check size={11} />
               {t("quickCapture.saved")}
@@ -129,7 +148,7 @@ export default function QuickCaptureWidget({ widgetId }: Props) {
         </span>
         <button
           onClick={() => void submit()}
-          disabled={!text.trim()}
+          disabled={!text.trim() || submitting}
           className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-accent-blue/15 text-accent-blue hover:bg-accent-blue/25 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
         >
           {mode === "todo" ? <ListTodo size={12} /> : <StickyNote size={12} />}

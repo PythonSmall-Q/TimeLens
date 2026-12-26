@@ -25,6 +25,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Chrome extension packaging** — build the ZIP on platforms without PowerShell.
 - **Widget interactions** — preserve note drafts when switching notes, honor the clock's seconds setting in analog mode, refresh focus session status, and reset habits at local midnight.
 - **Todo widgets** — notify other open todo windows when tasks change.
+- **Quick capture notes** — deliver saved captures to note widgets after they reopen, recover older captures, and report save or synchronization failures.
 
 ## [2.3.1] - 2026-12-26
 

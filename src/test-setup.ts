@@ -3,6 +3,8 @@ import "@testing-library/jest-dom/vitest";
 const store: Record<string, string> = {};
 Object.defineProperty(window, "localStorage", {
   value: {
+    get length() { return Object.keys(store).length; },
+    key: (index: number) => Object.keys(store)[index] ?? null,
     getItem: (key: string) => store[key] ?? null,
     setItem: (key: string, value: string) => {
       store[key] = String(value);

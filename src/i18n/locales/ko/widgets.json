@@ -165,6 +165,8 @@
     "manualReason": "집중 코치"
   },
   "quickCapture": {
+    "saveFailed": "Could not save. Please try again.",
+    "syncFailed": "Saved, but other windows could not be notified.",
     "title": "빠른 캡처",
     "todo": "할 일",
     "note": "메모",

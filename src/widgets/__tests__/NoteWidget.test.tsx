@@ -8,10 +8,12 @@ import {
   mockGatewayState,
 } from "./test-utils";
 import NoteWidget from "../NoteWidget";
+import { readCapturedNotes, saveCapturedNote } from "../quickCaptureNotes";
 
 describe("NoteWidget", () => {
   beforeEach(() => {
     resetWidgetMocks();
+    localStorage.clear();
   });
 
   it("renders title and empty state", async () => {
@@ -133,5 +135,58 @@ describe("NoteWidget", () => {
       expect.objectContaining({ id: "n1", content: "First edited" }),
       expect.objectContaining({ id: "n2", content: "Second edited" }),
     ]));
+  });
+
+  it("imports captures made while closed without restoring deleted captures", async () => {
+    saveCapturedNote("Captured while closed");
+    mockGatewayState({ notes: null, notes_backup: null });
+    const first = renderWithProviders(<NoteWidget widgetId="note-test" />);
+    expect(await screen.findByDisplayValue("Captured while closed")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Delete current note" }));
+    await screen.findByText("No notes yet. Create your first one.");
+    first.unmount();
+    renderWithProviders(<NoteWidget widgetId="note-test" />);
+    await screen.findByText("No notes yet. Create your first one.");
+    expect(screen.queryByDisplayValue("Captured while closed")).not.toBeInTheDocument();
+  });
+
+  it("imports legacy quick notes and preserves a draft during live capture", async () => {
+    localStorage.setItem("capture-test-quick-notes", JSON.stringify(["Earlier capture"]));
+    const initial = JSON.stringify([{ id: "n1", content: "Existing", updatedAt: new Date().toISOString() }]);
+    mockGatewayState({ notes: initial, notes_backup: initial });
+    renderWithProviders(<NoteWidget widgetId="note-test" />);
+    const editor = await screen.findByDisplayValue("Existing");
+    await screen.findByRole("button", { name: /Earlier capture/ });
+    fireEvent.change(editor, { target: { value: "Draft in progress" } });
+    const note = saveCapturedNote("New capture");
+    fireEvent(window, new CustomEvent("timelens-notes-changed", { detail: note }));
+    await screen.findByRole("button", { name: /New capture/ });
+    expect(editor).toHaveValue("Draft in progress");
+  });
+
+  it("retains a capture until all existing note widgets have imported it", async () => {
+    saveCapturedNote("Shared capture", ["note-one", "note-two"]);
+    mockGatewayState({ notes: null, notes_backup: null });
+    const first = renderWithProviders(<NoteWidget widgetId="note-one" />);
+    await screen.findByDisplayValue("Shared capture");
+    await waitFor(() => expect(readCapturedNotes("note-two")).toHaveLength(1));
+    first.unmount();
+    mockGatewayState({ notes: null, notes_backup: null });
+    renderWithProviders(<NoteWidget widgetId="note-two" />);
+    await screen.findByDisplayValue("Shared capture");
+    await waitFor(() => expect(readCapturedNotes()).toHaveLength(0));
+  });
+
+  it("keeps a capture available if saving the imported note fails", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    saveCapturedNote("Keep this note");
+    mockTauriApi.widgetGatewayRequest.mockImplementation(async (request: { request_type?: string }) => {
+      if (request.request_type === "state_write") throw new Error("storage unavailable");
+      return { request_id: "r1", status: "success", payload: null };
+    });
+    renderWithProviders(<NoteWidget widgetId="note-test" />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not save changes");
+    expect(readCapturedNotes()).toEqual([expect.objectContaining({ content: "Keep this note" })]);
+    error.mockRestore();
   });
 });

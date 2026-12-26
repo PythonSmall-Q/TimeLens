@@ -263,6 +263,8 @@
     "manualReason": "专注教练"
   },
   "quickCapture": {
+    "saveFailed": "保存失败，请重试。",
+    "syncFailed": "已保存，但无法通知其他窗口。",
     "title": "快速记录",
     "todo": "待办",
     "note": "便签",

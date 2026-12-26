@@ -6,6 +6,7 @@ import { Plus, Save, Trash2, X, Check, RotateCcw, Droplet } from "lucide-react";
 import clsx from "clsx";
 import { useWidgetErrorReporter } from "@/hooks/useWidgetErrorReporter";
 import { useWidgetClient } from "@/hooks/useWidgetClient";
+import { cleanupCapturedNotes, readCapturedNotes, readSeenCapturedNoteIds } from "./quickCaptureNotes";
 
 interface Props {
   widgetId: string;
@@ -67,6 +68,10 @@ export default function NoteWidget({ widgetId }: Props) {
     }
   });
   const autosaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [captureVersion, setCaptureVersion] = useState(0);
+  const captureQueue = useRef<Promise<void>>(Promise.resolve());
+  const currentNotes = useRef({ notes, selectedId, draft });
+  currentNotes.current = { notes, selectedId, draft };
 
   // Load notes from gateway state on mount, migrating legacy localStorage if needed.
   useEffect(() => {
@@ -155,28 +160,14 @@ export default function NoteWidget({ widgetId }: Props) {
   ), [notes, selectedId, draft]);
 
   useEffect(() => {
-    const onNoteCaptured = async (e: Event | { content?: string }) => {
-      const content = "detail" in e
-        ? (e as CustomEvent<{ content?: string }>).detail?.content
-        : (e as { content?: string }).content;
-      if (!content) return;
-      const next = [makeNote(content), ...notesWithDraft()];
-      if (!await persist(next)) {
-        setSaveState("error");
-        return;
-      }
-      setSelectedId(next[0].id);
-      setDraft(content);
-    };
-    window.addEventListener("timelens-notes-changed", onNoteCaptured as EventListener);
+    const onNoteCaptured = () => setCaptureVersion((version) => version + 1);
+    window.addEventListener("timelens-notes-changed", onNoteCaptured);
 
     let disposed = false;
     let unlisten: (() => void) | undefined;
     const setup = async () => {
       try {
-        const cleanup = await listen<{ content?: string }>("timelens-notes-changed", (event) => {
-          void onNoteCaptured(event.payload);
-        });
+        const cleanup = await listen("timelens-notes-changed", onNoteCaptured);
         if (disposed) cleanup();
         else unlisten = cleanup;
       } catch {
@@ -186,11 +177,56 @@ export default function NoteWidget({ widgetId }: Props) {
     void setup();
 
     return () => {
-      window.removeEventListener("timelens-notes-changed", onNoteCaptured as EventListener);
+      window.removeEventListener("timelens-notes-changed", onNoteCaptured);
       disposed = true;
       unlisten?.();
     };
-  }, [notesWithDraft, persist]);
+  }, []);
+
+  useEffect(() => {
+    if (!loaded) return;
+    let disposed = false;
+    captureQueue.current = captureQueue.current.then(async () => {
+      if (disposed) return;
+      const seenKey = `${widgetId}-captured-note-ids`;
+      const seen = readSeenCapturedNoteIds(widgetId);
+      const available = readCapturedNotes(widgetId);
+      const captured = available.filter((note) => !seen.has(note.id));
+      if (captured.length === 0) {
+        cleanupCapturedNotes(available);
+        return;
+      }
+      const current = currentNotes.current;
+      const existingIds = new Set(current.notes.map((note) => note.id));
+      const existingContent = new Set(current.notes.map((note) => note.content));
+      const pending = captured.filter((note) => {
+        if (existingIds.has(note.id) || (note.legacy && existingContent.has(note.content))) return false;
+        if (note.legacy) existingContent.add(note.content);
+        return true;
+      }).map(({ id, content, updatedAt }) => ({ id, content, updatedAt }));
+      if (pending.length > 0) {
+        const existing = current.notes.map((note) =>
+          note.id === current.selectedId && note.content !== current.draft
+            ? { ...note, content: current.draft, updatedAt: new Date().toISOString() }
+            : note
+        );
+        const next = [...pending, ...existing];
+        if (!await persist(next)) throw new Error("Failed to save captured notes");
+        currentNotes.current = { ...currentNotes.current, notes: next };
+        if (!current.selectedId && !disposed) {
+          setSelectedId(next[0].id);
+          setDraft(next[0].content);
+        }
+      }
+      captured.forEach((note) => seen.add(note.id));
+      localStorage.setItem(seenKey, JSON.stringify([...seen]));
+      cleanupCapturedNotes(available);
+    }).catch((error: unknown) => {
+      console.error("Failed to import captured notes", error);
+      if (!disposed) setSaveState("error");
+    });
+    return () => { disposed = true; };
+  }, [loaded, captureVersion, persist, widgetId]);
 
   // Auto-save draft after debounce.
   useEffect(() => {
@@ -353,6 +389,9 @@ export default function NoteWidget({ widgetId }: Props) {
           <Check size={12} />
           {t("note.recovered")}
         </div>
+      )}
+      {saveState === "error" && !selectedNote && (
+        <p role="alert" className="mb-2 text-xs text-accent-red">{t("note.saveFailed")}</p>
       )}
 
       <div className="flex-1 min-h-0 grid grid-cols-[0.95fr_1.35fr] gap-3">

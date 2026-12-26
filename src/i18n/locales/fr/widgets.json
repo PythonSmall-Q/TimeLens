@@ -252,6 +252,8 @@
     "manualReason": "Focus coach"
   },
   "quickCapture": {
+    "saveFailed": "Could not save. Please try again.",
+    "syncFailed": "Saved, but other windows could not be notified.",
     "title": "Quick Capture",
     "todo": "Todo",
     "note": "Note",
