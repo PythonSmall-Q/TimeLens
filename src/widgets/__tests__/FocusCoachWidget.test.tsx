@@ -64,15 +64,17 @@ describe("FocusCoachWidget", () => {
 
   it("stops the active focus session", async () => {
     const today = new Date().toISOString().slice(0, 10);
+    let stopped = false;
     mockTauriApi.widgetGatewayRequest.mockImplementation(async (request: { request_type?: string }) => {
       if (request.request_type === "focus_session_write") {
+        stopped = true;
         return successResponse(null);
       }
       return successResponse([
         {
           id: 7,
           started_at: `${today}T09:00:00`,
-          ended_at: null,
+          ended_at: stopped ? `${today}T10:00:00` : null,
           trigger_type: "manual",
           reason: "focus",
         },
@@ -93,5 +95,17 @@ describe("FocusCoachWidget", () => {
       expect(writes.length).toBeGreaterThan(0);
       expect(writes[0].payload).toMatchObject({ action: "stop", id: 7 });
     });
+    expect(await screen.findByRole("button", { name: "Start focus" })).toBeInTheDocument();
+    expect(mockTauriApi.widgetGatewayRequest.mock.calls.filter(([request]) => request.request_type === "query").length).toBeGreaterThan(1);
+  });
+
+  it("shows a failed focus operation even when resynchronization succeeds", async () => {
+    mockTauriApi.widgetGatewayRequest.mockImplementation(async (request: { request_type?: string }) => {
+      if (request.request_type === "focus_session_write") throw new Error("Cannot start focus");
+      return successResponse([]);
+    });
+    renderWithProviders(<FocusCoachWidget widgetId="focus-test" />);
+    await userEvent.click(screen.getByRole("button", { name: "Start focus" }));
+    expect(await screen.findByText("Cannot start focus")).toBeInTheDocument();
   });
 });

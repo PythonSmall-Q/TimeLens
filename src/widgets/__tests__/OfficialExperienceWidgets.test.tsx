@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, screen, waitFor } from "@testing-library/react";
 import { mockGatewayResponse, mockTauriApi, renderWithProviders, resetWidgetMocks } from "./test-utils";
 import { FocusStreakWidget, SkinPreviewWidget } from "../OfficialExperienceWidgets";
@@ -11,6 +11,8 @@ describe("official experience widgets", () => {
     useSettingsStore.getState().setSkinPalette("default");
     useVisualStyleStore.getState().setVisualStyle(DEFAULT_VISUAL_STYLE);
   });
+
+  afterEach(() => vi.useRealTimers());
 
   it("shows the selected skin and follows cross-window changes", async () => {
     useSettingsStore.getState().setSkinPalette("ocean");
@@ -28,6 +30,17 @@ describe("official experience widgets", () => {
     mockGatewayResponse([{ ended_at: "2026-01-01T10:00:00" }, { ended_at: null }]);
     renderWithProviders(<FocusStreakWidget widgetId="focus-streak-test" />);
     expect(await screen.findByText("1")).toBeInTheDocument();
+  });
+
+  it("refreshes completed session counts while the widget remains open", async () => {
+    vi.useFakeTimers();
+    mockGatewayResponse([{ ended_at: null }]);
+    renderWithProviders(<FocusStreakWidget widgetId="focus-streak-test" />);
+    await act(async () => {});
+    expect(screen.getByText("0")).toBeInTheDocument();
+    mockGatewayResponse([{ ended_at: "2026-01-01T10:00:00" }]);
+    await act(async () => vi.advanceTimersByTime(30_000));
+    expect(screen.getByText("1")).toBeInTheDocument();
   });
 
   it("does not display failed queries as zero completed sessions", async () => {

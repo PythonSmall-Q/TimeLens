@@ -23,6 +23,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Timer widget** — validate countdown durations, isolate presets by widget, and cancel pending phase changes when resetting.
 - **Experience widgets** — display the active skin palette and count only completed focus sessions.
 - **Chrome extension packaging** — build the ZIP on platforms without PowerShell.
+- **Widget interactions** — preserve note drafts when switching notes, honor the clock's seconds setting in analog mode, refresh focus session status, and reset habits at local midnight.
 
 ## [2.3.1] - 2026-12-26
 

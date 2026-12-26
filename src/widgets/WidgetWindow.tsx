@@ -213,7 +213,7 @@ export default function WidgetWindow({ widgetId }: Props) {
       unlisten = cleanup;
     }).catch(() => {});
     const affectedEvents: Record<string, string[]> = {
-      "focus-session-changed": ["clock", "timer", "focus-coach", "focus-streak", "session-pulse", "status"],
+      "focus-session-changed": ["clock", "timer", "focus-coach", "session-pulse", "status"],
       "goal-tick": ["goal-progress", "status", "session-pulse"],
       "active-window-changed": ["status", "browser-activity", "session-pulse"],
       "todo-changed": ["todo", "quick-capture", "status"],

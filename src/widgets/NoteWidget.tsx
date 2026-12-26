@@ -148,25 +148,37 @@ export default function NoteWidget({ widgetId }: Props) {
     }
   }, [client]);
 
+  const notesWithDraft = useCallback(() => notes.map((note) =>
+    note.id === selectedId && note.content !== draft
+      ? { ...note, content: draft, updatedAt: new Date().toISOString() }
+      : note
+  ), [notes, selectedId, draft]);
+
   useEffect(() => {
     const onNoteCaptured = async (e: Event | { content?: string }) => {
       const content = "detail" in e
         ? (e as CustomEvent<{ content?: string }>).detail?.content
         : (e as { content?: string }).content;
       if (!content) return;
-      const next = [makeNote(content), ...notes];
-      await persist(next);
+      const next = [makeNote(content), ...notesWithDraft()];
+      if (!await persist(next)) {
+        setSaveState("error");
+        return;
+      }
       setSelectedId(next[0].id);
       setDraft(content);
     };
     window.addEventListener("timelens-notes-changed", onNoteCaptured as EventListener);
 
+    let disposed = false;
     let unlisten: (() => void) | undefined;
     const setup = async () => {
       try {
-        unlisten = await listen<{ content?: string }>("timelens-notes-changed", (event) => {
+        const cleanup = await listen<{ content?: string }>("timelens-notes-changed", (event) => {
           void onNoteCaptured(event.payload);
         });
+        if (disposed) cleanup();
+        else unlisten = cleanup;
       } catch {
         // ignore
       }
@@ -175,9 +187,10 @@ export default function NoteWidget({ widgetId }: Props) {
 
     return () => {
       window.removeEventListener("timelens-notes-changed", onNoteCaptured as EventListener);
+      disposed = true;
       unlisten?.();
     };
-  }, [notes, persist]);
+  }, [notesWithDraft, persist]);
 
   // Auto-save draft after debounce.
   useEffect(() => {
@@ -218,15 +231,23 @@ export default function NoteWidget({ widgetId }: Props) {
   }, [loaded, notes.length, client, persist]);
 
   const addNote = async () => {
-    const next = [makeNote(""), ...notes];
-    await persist(next);
+    const next = [makeNote(""), ...notesWithDraft()];
+    if (!await persist(next)) {
+      setSaveState("error");
+      return;
+    }
     setSelectedId(next[0].id);
     setDraft("");
   };
 
-  const openNote = (id: string) => {
+  const openNote = async (id: string) => {
+    if (id === selectedId) return;
     const note = notes.find((n) => n.id === id);
     if (!note) return;
+    if (selectedNote && selectedNote.content !== draft && !await persist(notesWithDraft())) {
+      setSaveState("error");
+      return;
+    }
     setSelectedId(id);
     setDraft(note.content);
   };
@@ -346,7 +367,7 @@ export default function NoteWidget({ widgetId }: Props) {
               notes.map((note) => (
                 <button
                   key={note.id}
-                  onClick={() => openNote(note.id)}
+                  onClick={() => void openNote(note.id)}
                   className={`w-full text-left px-2.5 py-2 rounded-lg border transition-colors ${
                     note.id === selectedId
                       ? "border-accent-blue/60 bg-accent-blue/10"

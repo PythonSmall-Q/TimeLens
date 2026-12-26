@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeEach } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   mockTauriApi,
@@ -8,6 +8,7 @@ import {
   successResponse,
 } from "./test-utils";
 import StatusWidget from "../StatusWidget";
+import { todayString } from "@/utils/format";
 
 function mockStatusResponses(habitsState: string | null, focusActive = false) {
   const state: Record<string, string | null> = { habit_board: habitsState };
@@ -33,6 +34,8 @@ describe("StatusWidget", () => {
     resetWidgetMocks();
   });
 
+  afterEach(() => vi.useRealTimers());
+
   it("renders title and default habits", async () => {
     mockStatusResponses(null, false);
     renderWithProviders(<StatusWidget widgetId="status-test" />);
@@ -45,7 +48,7 @@ describe("StatusWidget", () => {
 
   it("loads habits from gateway state", async () => {
     const state = JSON.stringify({
-      date: new Date().toISOString().slice(0, 10),
+      date: todayString(),
       habits: [{ id: "h1", title: "Read", note: "", done: false }],
       streak: 5,
       lastCompletedDate: null,
@@ -85,5 +88,22 @@ describe("StatusWidget", () => {
     await waitFor(() => {
       expect(screen.getByText("Focus")).toBeInTheDocument();
     });
+  });
+
+  it("uses the local date and resets completed habits when the day changes", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2025, 0, 1, 23, 59, 55));
+    mockStatusResponses(null, false);
+    renderWithProviders(<StatusWidget widgetId="status-test" />);
+    await act(async () => {});
+    fireEvent.click(screen.getAllByRole("checkbox")[0]);
+    await act(async () => {});
+    expect(screen.getAllByRole("checkbox")[0]).toBeChecked();
+    const writes = () => mockTauriApi.widgetGatewayRequest.mock.calls
+      .filter(([request]) => request.request_type === "state_write");
+    expect(JSON.parse(writes()[writes().length - 1][0].payload.value).date).toBe("2025-01-01");
+    await act(async () => vi.advanceTimersByTime(10_000));
+    expect(screen.getAllByRole("checkbox")[0]).not.toBeChecked();
+    expect(JSON.parse(writes()[writes().length - 1][0].payload.value).date).toBe("2025-01-02");
   });
 });

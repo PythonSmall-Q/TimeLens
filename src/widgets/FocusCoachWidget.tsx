@@ -61,7 +61,11 @@ export default function FocusCoachWidget({ widgetId }: Props) {
   useEffect(() => {
     void refresh();
     const timer = window.setInterval(() => setNow(new Date()), 1000);
-    return () => window.clearInterval(timer);
+    const refreshTimer = window.setInterval(() => void refresh(), 30000);
+    return () => {
+      window.clearInterval(timer);
+      window.clearInterval(refreshTimer);
+    };
   }, [refresh]);
 
   // Keep the widget in sync when focus is started/stopped by rules or other surfaces.
@@ -107,6 +111,7 @@ export default function FocusCoachWidget({ widgetId }: Props) {
       if (activeSession?.id != null) {
         await client.stopFocusSession(activeSession.id);
         setActiveSession(null);
+        await refresh();
       } else {
         const reason = t("focusCoach.manualReason");
         await client.startFocusSession({ trigger_type: "manual", reason });
@@ -115,9 +120,9 @@ export default function FocusCoachWidget({ widgetId }: Props) {
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      setError(message);
       // Re-sync with backend state so the button label is never misleading.
       await refresh();
+      setError(message);
     } finally {
       setLoading(false);
     }

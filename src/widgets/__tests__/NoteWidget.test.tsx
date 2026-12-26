@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   mockTauriApi,
@@ -107,5 +107,31 @@ describe("NoteWidget", () => {
     await waitFor(() => {
       expect(screen.getByText("No notes yet. Create your first one.")).toBeInTheDocument();
     });
+  });
+
+  it("saves the current draft before creating or selecting another note", async () => {
+    const notes = JSON.stringify([
+      { id: "n1", content: "First", updatedAt: new Date().toISOString() },
+      { id: "n2", content: "Second", updatedAt: new Date().toISOString() },
+    ]);
+    mockGatewayState({ notes, notes_backup: notes });
+    renderWithProviders(<NoteWidget widgetId="note-test" />);
+    const editor = await screen.findByRole("textbox");
+    fireEvent.change(editor, { target: { value: "First edited" } });
+    fireEvent.click(screen.getByRole("button", { name: /Second/ }));
+    await waitFor(() => expect(editor).toHaveValue("Second"));
+    fireEvent.change(editor, { target: { value: "Second edited" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add note" }));
+    await waitFor(() => expect(editor).toHaveValue(""));
+    fireEvent.click(screen.getByRole("button", { name: /First edited/ }));
+    await waitFor(() => expect(editor).toHaveValue("First edited"));
+    fireEvent.click(screen.getByRole("button", { name: /Second edited/ }));
+    await waitFor(() => expect(editor).toHaveValue("Second edited"));
+    const writes = mockTauriApi.widgetGatewayRequest.mock.calls
+      .filter(([request]) => request.request_type === "state_write" && request.payload.key === "notes");
+    expect(JSON.parse(writes[writes.length - 1][0].payload.value)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: "n1", content: "First edited" }),
+      expect.objectContaining({ id: "n2", content: "Second edited" }),
+    ]));
   });
 });

@@ -50,13 +50,17 @@ export function FocusStreakWidget({ widgetId }: { widgetId: string }) {
   const [sessions, setSessions] = useState<FocusSession[] | null>(null);
   useEffect(() => {
     let disposed = false;
-    void client.query<FocusSession[]>("sessions", { start_at: "1970-01-01T00:00:00", end_at: "9999-12-31T23:59:59" }).then((result) => {
-      if (!disposed) setSessions(result.filter((session) => session.ended_at !== null));
-    }).catch((error: unknown) => {
-      console.error("Failed to load focus sessions", error);
-      if (!disposed) setSessions(null);
-    });
-    return () => { disposed = true; };
+    const load = () => {
+      void client.query<FocusSession[]>("sessions", { start_at: "1970-01-01T00:00:00", end_at: "9999-12-31T23:59:59" }).then((result) => {
+        if (!disposed) setSessions(result.filter((session) => session.ended_at !== null));
+      }).catch((error: unknown) => {
+        console.error("Failed to load focus sessions", error);
+        if (!disposed) setSessions(null);
+      });
+    };
+    load();
+    const timer = setInterval(load, 30000);
+    return () => { disposed = true; clearInterval(timer); };
   }, [client]);
   return <div className="h-full p-4 space-y-3"><h2 className="text-sm font-semibold">{t("focusStreak.title")}</h2><p className="text-3xl font-bold text-accent-blue">{sessions ? sessions.length : t("widgetHealth.unavailable")}</p><p className="text-xs text-text-muted">{t("focusStreak.sessions")}</p></div>;
 }

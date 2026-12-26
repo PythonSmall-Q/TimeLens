@@ -157,8 +157,10 @@ export default function ClockWidget({ widgetId, isBlurred = false }: Props) {
           <line x1="60" y1="60" x2={60 + 38 * Math.sin((minDeg * Math.PI) / 180)} y2={60 - 38 * Math.cos((minDeg * Math.PI) / 180)}
             stroke="#9ca3b0" strokeWidth="2" strokeLinecap="round" />
           {/* Second hand */}
-          <line x1="60" y1="60" x2={60 + 44 * Math.sin((secDeg * Math.PI) / 180)} y2={60 - 44 * Math.cos((secDeg * Math.PI) / 180)}
-            stroke={accentColor} strokeWidth="1.5" strokeLinecap="round" />
+          {showSeconds && (
+            <line x1="60" y1="60" x2={60 + 44 * Math.sin((secDeg * Math.PI) / 180)} y2={60 - 44 * Math.cos((secDeg * Math.PI) / 180)}
+              stroke={accentColor} strokeWidth="1.5" strokeLinecap="round" />
+          )}
           <circle cx="60" cy="60" r="3" fill={accentColor} />
         </svg>
       ) : (
