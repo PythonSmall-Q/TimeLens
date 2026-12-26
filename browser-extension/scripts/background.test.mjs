@@ -227,13 +227,15 @@ test("tab events wait for stale-session recovery during browser startup", async 
   }
 });
 
-test("startup does not track when the browser is unfocused or the user is idle", async () => {
-  state["timelens.activeSession"] = null;
-  focused = false;
-  idleState = "idle";
-  listeners.startup();
-  await waitForCondition(() => state["timelens.windowFocused"] === false
-    && state["timelens.userActive"] === false);
-  await listeners.activated();
-  assert.equal(state["timelens.activeSession"], null);
-});
+for (const [isFocused, userState] of [[false, "active"], [true, "idle"]]) {
+  test(`startup does not track with focused=${isFocused} and idle state=${userState}`, async () => {
+    state["timelens.activeSession"] = null;
+    focused = isFocused;
+    idleState = userState;
+    listeners.startup();
+    await listeners.activated();
+    assert.equal(state["timelens.windowFocused"], isFocused);
+    assert.equal(state["timelens.userActive"], userState === "active");
+    assert.equal(state["timelens.activeSession"], null);
+  });
+}
