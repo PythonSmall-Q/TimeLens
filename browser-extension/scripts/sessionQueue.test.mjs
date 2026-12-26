@@ -26,6 +26,7 @@ test("keeps a newly queued session when another session is being sent", async ()
   const first = { url: "first" };
   const second = { url: "second" };
   const { state, queue } = makeQueue([first]);
+  state.active = second;
   let release;
   let started;
   const startedPromise = new Promise((resolve) => { started = resolve; });
@@ -78,12 +79,23 @@ test("retains failed sessions and removes only successfully sent sessions", asyn
   assert.deepEqual(state.pending, [failed]);
 });
 
-test("serializes concurrent enqueues without losing either session", async () => {
+test("records an active session only once when close events overlap", async () => {
   const { state, queue } = makeQueue();
-  await Promise.all([
-    queue.enqueue({ url: "first" }),
-    queue.enqueue({ url: "second" }),
-  ]);
-  assert.deepEqual(state.pending.map((session) => session.url), ["second", "first"]);
-  assert.deepEqual(state.recent.map((session) => session.url), ["second", "first"]);
+  const session = { url: "first", tabId: 1, windowId: 1, startedAt: 123 };
+  state.active = session;
+  const results = await Promise.all([queue.enqueue(session), queue.enqueue(session)]);
+  assert.deepEqual(results, [true, false]);
+  assert.deepEqual(state.pending, [session]);
+  assert.deepEqual(state.recent, [session]);
+});
+
+test("does not clear a newer active session when an older close arrives", async () => {
+  const { state, queue } = makeQueue();
+  const old = { url: "old", tabId: 1, windowId: 1, startedAt: 123 };
+  const current = { url: "current", tabId: 2, windowId: 1, startedAt: 456 };
+  state.active = current;
+  assert.equal(await queue.enqueue(old), false);
+  await queue.discard(old);
+  assert.deepEqual(state.active, current);
+  assert.deepEqual(state.pending, []);
 });

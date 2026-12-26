@@ -236,7 +236,7 @@ async function closeSession(session, endedAt) {
   // Discard sessions shorter than 2 s to ignore rapid tab switches.
   if (durationMs < 2000) {
     log("Session too short, discarding");
-    await chrome.storage.local.set({ [STORAGE_KEYS.activeSession]: null });
+    await sessionQueue.discard(session);
     return;
   }
 
@@ -248,9 +248,9 @@ async function closeSession(session, endedAt) {
     locale: getLocale(),
   };
 
-  await sessionQueue.enqueue(record);
+  if (!await sessionQueue.enqueue(record)) return;
   log("Session queued for sync");
-  await flushPendingSessions();
+  void flushPendingSessions().catch((error) => logError("Session queue flush failed:", error));
 }
 
 // ── Helpers ───────────────────────────────────────────────────

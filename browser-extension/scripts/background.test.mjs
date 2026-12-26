@@ -5,6 +5,7 @@ const listeners = {};
 const event = (name) => ({ addListener: (listener) => { listeners[name] = listener; } });
 let state;
 const activeTab = { id: 1, windowId: 1, url: "https://active.example/", title: "Active" };
+let queriedTab;
 globalThis.chrome = {
   i18n: { getUILanguage: () => "en" },
   storage: {
@@ -30,13 +31,22 @@ globalThis.chrome = {
     onActivated: event("activated"),
     onUpdated: event("updated"),
     onRemoved: event("removed"),
-    query: async () => [activeTab],
+    query: async () => [queriedTab],
   },
 };
 
 await import("../background.js");
 
+async function waitForPendingToFlush() {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (state["timelens.pendingSessions"]?.length === 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error("Session queue did not flush");
+}
+
 beforeEach(() => {
+  queriedTab = activeTab;
   state = {
     "timelens.windowFocused": true,
     "timelens.userActive": true,
@@ -69,7 +79,41 @@ test("records the active session before stopping when tracking is no longer allo
     await listeners.windowRemoved(2);
     assert.equal(state["timelens.activeSession"], null);
     assert.equal(state["timelens.recentSessions"][0].url, activeTab.url);
+    await waitForPendingToFlush();
   } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("starts tracking the next tab without waiting for desktop synchronization", async () => {
+  state["timelens.activeSession"].startedAt -= 3000;
+  queriedTab = { id: 2, windowId: 1, url: "https://next.example/", title: "Next" };
+  const originalFetch = globalThis.fetch;
+  let releaseFetch;
+  let notifyStarted;
+  const started = new Promise((resolve) => { notifyStarted = resolve; });
+  let first = true;
+  globalThis.fetch = async () => {
+    if (first) {
+      first = false;
+      notifyStarted();
+      await new Promise((resolve) => { releaseFetch = resolve; });
+    }
+    return { ok: true, json: async () => ({ version: "2.3.2" }) };
+  };
+  const switchTab = listeners.activated();
+  try {
+    await started;
+    const finished = await Promise.race([
+      switchTab.then(() => true),
+      new Promise((resolve) => setTimeout(() => resolve(false), 200)),
+    ]);
+    assert.equal(finished, true);
+    assert.equal(state["timelens.activeSession"].url, queriedTab.url);
+  } finally {
+    releaseFetch();
+    await switchTab;
+    await waitForPendingToFlush();
     globalThis.fetch = originalFetch;
   }
 });

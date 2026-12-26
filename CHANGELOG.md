@@ -30,7 +30,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Browser connection recovery** — retry failed manual API ports after the cooldown and invalidate cached connection settings across extension contexts.
 - **Firefox extension compatibility** — add a background-script fallback and valid local host permissions for Firefox 142 and later.
 - **Browser popup** — show the offline state instead of failing when the desktop API is unreachable, and render session data as text.
-- **Browser session queue** — preserve newly captured sessions during synchronization and avoid duplicate sends from overlapping flushes.
+- **Browser session queue** — preserve newly captured sessions during synchronization, avoid duplicate records from overlapping events, and keep tab tracking responsive while syncing.
 - **Browser tab tracking** — ignore background-tab updates when choosing the tracked tab and preserve active sessions when another browser window closes.
 
 ## [2.3.1] - 2026-12-26

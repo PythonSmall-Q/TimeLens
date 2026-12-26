@@ -11,17 +11,35 @@ export function createSessionQueue(storage, keys, limits) {
     return result;
   }
 
+  function isCurrentSession(current, session) {
+    return current != null
+      && current.tabId === session.tabId
+      && current.windowId === session.windowId
+      && current.url === session.url
+      && current.startedAt === session.startedAt;
+  }
+
   async function enqueue(record) {
     return mutate(async () => {
       const {
+        [keys.activeSession]: active,
         [keys.recentSessions]: recent = [],
         [keys.pendingSessions]: pending = [],
-      } = await storage.get([keys.recentSessions, keys.pendingSessions]);
+      } = await storage.get([keys.activeSession, keys.recentSessions, keys.pendingSessions]);
+      if (!isCurrentSession(active, record)) return false;
       await storage.set({
         [keys.activeSession]: null,
         [keys.recentSessions]: [record, ...recent].slice(0, limits.recent),
         [keys.pendingSessions]: [record, ...pending].slice(0, limits.pending),
       });
+      return true;
+    });
+  }
+
+  async function discard(session) {
+    return mutate(async () => {
+      const { [keys.activeSession]: active } = await storage.get(keys.activeSession);
+      if (isCurrentSession(active, session)) await storage.set({ [keys.activeSession]: null });
     });
   }
 
@@ -56,5 +74,5 @@ export function createSessionQueue(storage, keys, limits) {
     return flushing;
   }
 
-  return { enqueue, flush };
+  return { enqueue, discard, flush };
 }
