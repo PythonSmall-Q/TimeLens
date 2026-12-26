@@ -8,6 +8,7 @@ const DEFAULT_API_PORT = 49152;
 const API_PORT_FALLBACK_COUNT = 1000;
 const DEFAULT_CACHE_SECONDS = 60;
 const FALLBACK_CACHE_MS = 5_000;
+const MANUAL_PORT_RETRY_MS = 60_000;
 const MANUAL_PORT_FAILURE_THRESHOLD = 5;
 
 let discoveredApiBaseCache = null;
@@ -105,8 +106,12 @@ export async function discoverApiBaseUrl() {
             manualPortFailureCount = 0;
             manualPortDisabledUntil = 0;
           }
-          discoveredApiBaseCache = { value: baseUrl, expiresAt: now + cacheMs };
-          log("Cached API base URL:", baseUrl, "until:", now + cacheMs);
+          const retryAt = manualPortFailureCount > 0 && port !== manualPort
+            ? (manualPortDisabledUntil > now ? manualPortDisabledUntil : now + MANUAL_PORT_RETRY_MS)
+            : Number.MAX_SAFE_INTEGER;
+          const expiresAt = Math.min(now + cacheMs, retryAt);
+          discoveredApiBaseCache = { value: baseUrl, expiresAt };
+          log("Cached API base URL:", baseUrl, "until:", expiresAt);
           return baseUrl;
         }
         logWarn("Port", port, "responded but missing version field");

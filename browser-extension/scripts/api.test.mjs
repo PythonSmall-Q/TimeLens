@@ -90,3 +90,18 @@ test("does not bypass manual port cooldown through the fallback range", async ()
   api.clearApiBaseUrlCache();
   assert.equal(await api.discoverApiBaseUrl(), "http://127.0.0.1:49152");
 });
+
+test("retries the manual port when a fallback is cached until startup", async () => {
+  let now = 1_000_000;
+  mock.method(Date, "now", () => now);
+  settings = { "timelens.apiPort": 50151, "timelens.apiCacheMode": "startup" };
+  let manualHealthy = false;
+  globalThis.fetch = async (url) => {
+    if (url.includes(":50151/") && !manualHealthy) throw new Error("offline");
+    return { ok: true, json: async () => ({ version: "2.3.2" }) };
+  };
+  assert.equal(await api.discoverApiBaseUrl(), "http://127.0.0.1:49152");
+  manualHealthy = true;
+  now += 60_000;
+  assert.equal(await api.discoverApiBaseUrl(), "http://127.0.0.1:50151");
+});
