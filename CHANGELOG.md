@@ -24,6 +24,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Experience widgets** — display the active skin palette and count only completed focus sessions.
 - **Chrome extension packaging** — build the ZIP on platforms without PowerShell.
 - **Widget interactions** — preserve note drafts when switching notes, honor the clock's seconds setting in analog mode, refresh focus session status, and reset habits at local midnight.
+- **Todo widgets** — notify other open todo windows when tasks change.
 
 ## [2.3.1] - 2026-12-26
 

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 // Import test-utils first so its vi.mock registrations apply before the widget
 // imports the real Tauri API modules.
@@ -86,6 +86,7 @@ describe("TodoWidget", () => {
     await waitFor(() => {
       expect(screen.getByText("New task")).toBeInTheDocument();
     });
+    expect(mockTauriApi.emit).toHaveBeenCalledWith("timelens-todos-changed", { source: "todo-test" });
   });
 
   it("toggles a todo when checkbox is clicked", async () => {
@@ -108,6 +109,7 @@ describe("TodoWidget", () => {
         payload: { action: "toggle", id: 1 },
       });
     });
+    expect(mockTauriApi.emit).toHaveBeenCalledWith("timelens-todos-changed", { source: "todo-test" });
   });
 
   it("deletes a todo when trash button is clicked", async () => {
@@ -130,6 +132,7 @@ describe("TodoWidget", () => {
         payload: { action: "delete", id: 1 },
       });
     });
+    expect(mockTauriApi.emit).toHaveBeenCalledWith("timelens-todos-changed", { source: "todo-test" });
   });
 
   it("shows clear-completed button when a todo is done", async () => {
@@ -150,5 +153,25 @@ describe("TodoWidget", () => {
         payload: { action: "delete", id: 1 },
       });
     });
+    expect(mockTauriApi.emit).toHaveBeenCalledWith("timelens-todos-changed", { source: "todo-test" });
+  });
+
+  it("refreshes on another widget's change without losing the current input", async () => {
+    let todos = [{ id: 1, content: "First task", done: false }];
+    mockTauriApi.widgetGatewayRequest.mockImplementation(async (request: { scope?: string }) => {
+      if (request.scope === "todos") return successResponse(todos);
+      if (request.scope === "goals") return successResponse({ goals: [], progress: [] });
+      return successResponse(null);
+    });
+    renderWithProviders(<TodoWidget widgetId="todo-test" />);
+    await screen.findByText("First task");
+    const input = screen.getByPlaceholderText("Add a task…");
+    await userEvent.type(input, "Draft");
+    const listener = mockTauriApi.listenWidgetEvent.mock.calls.find(([name]) => name === "timelens-todos-changed")?.[1];
+    expect(listener).toBeTypeOf("function");
+    todos = [...todos, { id: 2, content: "Other window", done: false }];
+    await act(async () => listener({ payload: { source: "other-widget" } }));
+    expect(await screen.findByText("Other window")).toBeInTheDocument();
+    expect(input).toHaveValue("Draft");
   });
 });
