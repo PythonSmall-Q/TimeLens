@@ -124,6 +124,9 @@ export default function Settings() {
     null | "issue" | "refresh" | "allowlist" | "settings"
   >(null);
   const [apiGovernanceMessage, setApiGovernanceMessage] = useState<string | null>(null);
+  const [extensionBridgeKey, setExtensionBridgeKey] = useState<string | null>(null);
+  const [extensionBridgeBusy, setExtensionBridgeBusy] = useState<"load" | "rotate" | null>(null);
+  const [extensionBridgeMessage, setExtensionBridgeMessage] = useState<string | null>(null);
   const [trayIconStyle, setTrayIconStyleState] = useState<"auto" | "color" | "black" | "white">("auto");
   const [retentionRunning, setRetentionRunning] = useState(false);
   const [retentionRunResult, setRetentionRunResult] = useState<RetentionRunResult | null>(null);
@@ -517,6 +520,38 @@ export default function Settings() {
       setApiGovernanceBusy(null);
     }
   };
+
+  const loadExtensionBridgeKey = useCallback(async () => {
+    setExtensionBridgeBusy("load");
+    setExtensionBridgeMessage(null);
+    try {
+      setExtensionBridgeKey(await api.getExtensionBridgeKey());
+    } catch (error) {
+      setExtensionBridgeMessage(error instanceof Error ? error.message : t("extensionBridge.loadFailed"));
+    } finally {
+      setExtensionBridgeBusy(null);
+    }
+  }, [t]);
+
+  const rotateExtensionBridgeKey = useCallback(async () => {
+    try {
+      if (!await tauriConfirm(t("extensionBridge.confirmRotateKey"), t("extensionBridge.rotateKey"))) return;
+      setExtensionBridgeBusy("rotate");
+      setExtensionBridgeMessage(null);
+      setExtensionBridgeKey(await api.rotateExtensionBridgeKey());
+      setExtensionBridgeMessage(t("extensionBridge.rotated"));
+    } catch (error) {
+      setExtensionBridgeMessage(error instanceof Error ? error.message : t("extensionBridge.rotateFailed"));
+    } finally {
+      setExtensionBridgeBusy(null);
+    }
+  }, [t, tauriConfirm]);
+
+  useEffect(() => {
+    if (activeSection === "extensionBridge" && extensionBridgeKey === null) {
+      void loadExtensionBridgeKey();
+    }
+  }, [activeSection, extensionBridgeKey, loadExtensionBridgeKey]);
 
   const saveApiSecuritySettings = async (patch: Partial<LocalApiSecuritySettings>) => {
     setApiGovernanceBusy("settings");
@@ -948,10 +983,15 @@ export default function Settings() {
       <SettingsCard icon={Moon} title={t("appearance")} description={t("appearanceDesc")}>
         <SettingsRow label={t("theme.label")}>
           <div className="flex gap-2">
-            {(["dark", "light"] as const).map((th) => (
+            {(["dark", "light", "system"] as const).map((th) => (
               <button
                 key={th}
-                onClick={() => setTheme(th)}
+                onClick={() => {
+                  setTheme(th);
+                  void emit("timelens-theme-changed", th).catch((error) => {
+                    console.error("Failed to synchronize theme", error);
+                  });
+                }}
                 className={clsx(
                   "px-3 py-1.5 rounded-lg text-xs border transition-colors",
                   theme === th
@@ -2434,6 +2474,45 @@ export default function Settings() {
       {/* Extension Bridge */}
       {activeSection === "extensionBridge" && (
       <SettingsCard icon={Lock} title={t("extensionBridge.title")} description={t("extensionBridgeDesc")}>
+        <div className="rounded-lg border border-surface-border p-3 space-y-3">
+          <div className="text-xs font-semibold text-text-primary">{t("extensionBridge.key")}</div>
+          <p className="text-xs text-text-secondary">{t("extensionBridge.description")}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <code className="min-w-0 flex-1 break-all rounded-lg bg-surface-hover px-3 py-2 text-xs">
+              {extensionBridgeKey ?? (extensionBridgeBusy === "load" ? t("apiSecurity.refreshing") : t("extensionBridge.none"))}
+            </code>
+            <button
+              onClick={() => void loadExtensionBridgeKey()}
+              disabled={extensionBridgeBusy !== null}
+              className="text-xs px-3 py-1.5 rounded-xl border border-surface-border text-text-secondary hover:bg-surface-hover disabled:opacity-50"
+            >
+              {t("extensionBridge.refreshKey")}
+            </button>
+            <button
+              onClick={async () => {
+                if (!extensionBridgeKey) return;
+                try {
+                  await navigator.clipboard.writeText(extensionBridgeKey);
+                  setExtensionBridgeMessage(t("extensionBridge.copied"));
+                } catch (error) {
+                  setExtensionBridgeMessage(error instanceof Error ? error.message : t("extensionBridge.copyFailed"));
+                }
+              }}
+              disabled={!extensionBridgeKey || extensionBridgeBusy !== null}
+              className="text-xs px-3 py-1.5 rounded-xl border border-surface-border text-text-secondary hover:bg-surface-hover disabled:opacity-50"
+            >
+              {t("extensionBridge.copyKey")}
+            </button>
+            <button
+              onClick={() => void rotateExtensionBridgeKey()}
+              disabled={extensionBridgeBusy !== null}
+              className="text-xs px-3 py-1.5 rounded-xl border border-red-300/40 text-red-300 hover:bg-red-300/10 disabled:opacity-50"
+            >
+              {extensionBridgeBusy === "rotate" ? t("apiSecurity.saving") : t("extensionBridge.rotateKey")}
+            </button>
+          </div>
+          {extensionBridgeMessage && <p className="text-xs text-accent-blue">{extensionBridgeMessage}</p>}
+        </div>
         <div className="rounded-lg border border-surface-border p-3 space-y-3">
           <div className="text-xs font-semibold text-text-primary">{t("apiSecurity.title")}</div>
           <div className="grid gap-2 sm:grid-cols-3">

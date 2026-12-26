@@ -109,6 +109,23 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    listen<"dark" | "light" | "system">("timelens-theme-changed", ({ payload }) => {
+      if (payload === "dark" || payload === "light" || payload === "system") {
+        useSettingsStore.setState({ theme: payload });
+      }
+    }).then((cleanup) => {
+      if (disposed) cleanup();
+      else unlisten = cleanup;
+    }).catch((error) => console.error("Failed to listen for theme changes", error));
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
     emit("language-changed", language).catch(() => {
       // Ignore when backend is not ready; next emit will sync menu labels.
     });

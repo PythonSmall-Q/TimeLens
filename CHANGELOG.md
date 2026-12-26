@@ -4,6 +4,21 @@ All notable changes to TimeLens are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ---
 
+## [2.3.1] - 2026-12-26
+
+### Added
+
+- **System theme option** — Settings now exposes automatic light/dark mode and synchronizes the choice across open widget windows.
+- **Extension bridge key controls** — Settings now displays, copies, refreshes, and safely rotates the local extension bridge key.
+
+### Changed
+
+- **Extension request authentication** — browser and VS Code session signatures are verified against the exact raw request body before JSON parsing.
+
+### Fixed
+
+- **Browser session synchronization** — browser extension sessions with additional tab metadata now pass bridge signature validation and sync to the desktop app.
+
 ## [2.3.0] - 2026-10-03
 
 ### Added
