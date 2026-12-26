@@ -144,11 +144,11 @@ chrome.tabs.onActivated.addListener(async () => {
   }
 });
 
-chrome.tabs.onUpdated.addListener(async (_tabId, changeInfo, tab) => {
+chrome.tabs.onUpdated.addListener(async (tabId, changeInfo) => {
   if (changeInfo.status === "complete" || changeInfo.url) {
-    log("Tab updated:", { tabId: _tabId, status: changeInfo.status, url: changeInfo.url, title: tab?.title });
+    log("Tab updated:", { tabId, status: changeInfo.status });
     if (await isTrackingAllowed()) {
-      await refreshActiveTabSession(tab);
+      await refreshActiveTabSession();
     }
   }
 });
@@ -163,7 +163,7 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 
 chrome.windows.onRemoved.addListener(async () => {
   log("Window removed");
-  await pauseTracking();
+  await refreshActiveTabSession();
 });
 
 chrome.runtime.onSuspend.addListener(() => {
@@ -199,9 +199,9 @@ async function pauseTracking() {
   }
 }
 
-async function refreshActiveTabSession(tabFromEvent) {
+async function refreshActiveTabSession() {
   const allowed = await isTrackingAllowed();
-  const tab  = tabFromEvent ?? await getActiveTab();
+  const tab = await getActiveTab();
   const next = normalizeTab(tab);
 
   const { [STORAGE_KEYS.activeSession]: current } = await chrome.storage.local.get(STORAGE_KEYS.activeSession);
@@ -209,13 +209,12 @@ async function refreshActiveTabSession(tabFromEvent) {
   log("refreshActiveTabSession:", { allowed, nextUrl: next?.url, currentUrl: current?.url });
 
   // Close stale session if the tab/URL changed.
-  if (current && (!next || current.url !== next.url || current.tabId !== next.tabId)) {
+  if (current && (!allowed || !next || current.url !== next.url || current.tabId !== next.tabId)) {
     log("Closing stale session:", current.url);
     await closeSession(current, Date.now());
   }
 
   if (!allowed || !next) {
-    await chrome.storage.local.set({ [STORAGE_KEYS.activeSession]: null });
     return;
   }
 
