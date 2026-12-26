@@ -6,7 +6,7 @@ This directory contains the official **TimeLens Browser Extension** — a compan
 
 ## Overview
 
-The browser extension runs as a Manifest V3 service-worker extension. It records how long you spend on each browser tab (grouped by domain) and forwards the sessions to the TimeLens desktop app via its local HTTP API (`127.0.0.1:49152`). This allows TimeLens to include browser usage alongside desktop app usage in your daily screen-time reports.
+The Manifest V3 extension runs a service worker in Chromium and a background script in Firefox 142 or later. It records how long you spend on each browser tab (grouped by domain) and forwards the sessions to the TimeLens desktop app via its local HTTP API (`127.0.0.1:49152`, with fallback ports). Session URLs may include search terms and are sent to the local desktop app.
 
 ## Features
 
@@ -66,7 +66,7 @@ npm run build:chrome
 
 ## 概述
 
-该扩展以 Manifest V3 Service Worker 形式运行。它会记录你在各个浏览器标签页上的停留时间（按域名聚合），并通过本地 HTTP API（`127.0.0.1:49152`）将使用会话转发给 TimeLens 桌面端。这样，TimeLens 就能在每日屏幕时间报告中同时展示浏览器使用情况与桌面应用使用情况。
+该 Manifest V3 扩展在 Chromium 中以 Service Worker 运行，在 Firefox 142 及更高版本中以后台脚本运行。它会记录你在各个浏览器标签页上的停留时间（按域名聚合），并通过本地 HTTP API（`127.0.0.1:49152`，支持备用端口）将使用会话转发给 TimeLens 桌面端。会话 URL 可能包含搜索词，并会发送给本地桌面端。
 
 ## 功能特性
 

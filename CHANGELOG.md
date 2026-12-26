@@ -28,6 +28,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Quick capture notes** — deliver saved captures to note widgets after they reopen, recover older captures, and report save or synchronization failures.
 - **AI streaming** — preserve responses split across network chunks and report malformed stream events.
 - **Browser connection recovery** — retry failed manual API ports after the cooldown and invalidate cached connection settings across extension contexts.
+- **Firefox extension compatibility** — add a background-script fallback and valid local host permissions for Firefox 142 and later.
+- **Browser popup** — show the offline state instead of failing when the desktop API is unreachable, and render session data as text.
 
 ## [2.3.1] - 2026-12-26
 
