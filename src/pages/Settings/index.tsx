@@ -2374,6 +2374,7 @@ export default function Settings() {
             {t("profiles.create")}
           </button>
         </div>
+        {/* eslint-disable-next-line no-constant-binary-expression -- Profile creation is deliberately disabled. */}
         {profileDialogOpen && false && (
           <div className="rounded-lg border border-surface-border bg-surface-hover/40 p-3 space-y-2">
             <p className="text-xs text-text-secondary">{t("profiles.createTitle")}</p>

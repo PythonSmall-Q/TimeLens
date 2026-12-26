@@ -15,6 +15,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - **Application shell** — refreshed the main window with a page header and search shortcut while preserving existing pages and dashboard customization.
+- **Dependency security** — updated application, browser-extension, and VS Code extension dependencies and added a browser-extension lockfile.
 
 ### Fixed
 
