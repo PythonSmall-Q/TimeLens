@@ -30,6 +30,7 @@ test("shows offline state and safely renders data after refresh", async () => {
     storage: {
       local: {
         get: vi.fn(async () => ({
+          "timelens.apiStatus": { ok: true, data: { version: "2.3.2" } },
           "timelens.recentSessions": [{ title: unsafeText, host: "example.com", path: unsafeText }],
         })),
       },

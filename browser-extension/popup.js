@@ -163,7 +163,8 @@ async function loadApiStatus() {
     renderStatus({ ok: true, data, checkedAt: Date.now(), pendingCount: pendingSessions.length, lastSyncError });
   } catch (error) {
     logError("loadApiStatus failed:", error);
-    renderStatus(cachedStatus ?? {
+    renderStatus({
+      ...cachedStatus,
       ok: false,
       checkedAt: Date.now(),
       error: String(error),
