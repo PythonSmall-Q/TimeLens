@@ -117,3 +117,21 @@ test("starts tracking the next tab without waiting for desktop synchronization",
     globalThis.fetch = originalFetch;
   }
 });
+
+test("overlapping idle and focus changes record the active session once", async () => {
+  state["timelens.activeSession"].startedAt -= 3000;
+  const originalFetch = globalThis.fetch;
+  let sends = 0;
+  globalThis.fetch = async (url) => {
+    if (url.endsWith("/api/browser/session")) sends += 1;
+    return { ok: true, json: async () => ({ version: "2.3.2" }) };
+  };
+  try {
+    await Promise.all([listeners.idle("idle"), listeners.focus(-1)]);
+    await waitForPendingToFlush();
+    assert.equal(state["timelens.recentSessions"].length, 1);
+    assert.equal(sends, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
