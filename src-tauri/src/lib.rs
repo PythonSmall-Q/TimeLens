@@ -1195,6 +1195,8 @@ pub fn run() {
             commands::get_local_api_base_url,
             commands::get_install_channel_info,
             commands::relaunch_app,
+            commands::get_launch_privilege,
+            commands::relaunch_as_administrator,
             commands::set_launch_at_startup,
             commands::get_tray_icon_style,
             commands::set_tray_icon_style,

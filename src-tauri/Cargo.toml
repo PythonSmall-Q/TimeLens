@@ -1,6 +1,6 @@
 [package]
 name = "timelens"
-version = "2.3.1"
+version = "2.3.2"
 description = "A screen time tracker and desktop widget manager"
 authors = ["Shan Wenxiao"]
 license = "MIT"
@@ -58,6 +58,7 @@ windows = { version = "0.58", features = [
     "UI_Notifications",
     "Win32_Foundation",
     "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Shell",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_System_Threading",
     "Win32_System_ProcessStatus",

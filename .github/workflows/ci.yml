@@ -76,6 +76,24 @@ jobs:
         working-directory: src-tauri
         run: cargo test --lib
 
+  windows-rust:
+    name: Windows Rust check
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Cargo check
+        working-directory: src-tauri
+        run: cargo check --lib
+
   tauri-build:
     name: Tauri build smoke test
     runs-on: ubuntu-latest

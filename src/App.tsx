@@ -9,6 +9,7 @@ import { useSettingsStore } from "./stores/settingsStore";
 import { AnnouncerProvider } from "@/components/Announcer";
 import { getSkinPalette } from "@/utils/skinPalettes";
 import { getNeutralTexture } from "@/utils/skinTextures";
+import { COLOR_TOKENS, useVisualStyleStore, type ColorToken, type VisualStyle } from "@/stores/visualStyleStore";
 
 /**
  * Root component. Decides whether to render the main dashboard or a widget,
@@ -30,6 +31,7 @@ export default function App() {
   const appBackgroundBlur = useSettingsStore((s) => s.appBackgroundBlur);
   const widgetBackgroundBlur = useSettingsStore((s) => s.widgetBackgroundBlur);
   const skinPalette = useSettingsStore((s) => s.skinPalette);
+  const visualStyle = useVisualStyleStore((s) => s.visualStyle);
   const [activePalette, setActivePalette] = useState(skinPalette);
   const reducedMotion = useSettingsStore((s) => s.reducedMotion);
   const compactWidgets = useSettingsStore((s) => s.compactWidgets);
@@ -126,6 +128,21 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    listen<VisualStyle>("timelens-visual-style-changed", ({ payload }) => {
+      useVisualStyleStore.getState().setVisualStyle(payload);
+    }).then((cleanup) => {
+      if (disposed) cleanup();
+      else unlisten = cleanup;
+    }).catch((error) => console.error("Failed to listen for visual style changes", error));
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
     emit("language-changed", language).catch(() => {
       // Ignore when backend is not ready; next emit will sync menu labels.
     });
@@ -195,7 +212,17 @@ export default function App() {
       if (activePalette === "default") root.style.removeProperty(name);
       else root.style.setProperty(name, value);
     });
-  }, [activePalette, skin]);
+    root.dataset.visualStyle = visualStyle.mode;
+    root.style.setProperty("--visual-start", visualStyle.startColor);
+    root.style.setProperty("--visual-end", visualStyle.endColor);
+    if (visualStyle.mode === "custom") {
+      (Object.keys(COLOR_TOKENS) as ColorToken[]).forEach((token) => {
+        root.style.setProperty(COLOR_TOKENS[token], visualStyle.colors[token]);
+      });
+      root.style.setProperty("--glass-bg", `color-mix(in srgb, ${visualStyle.colors.surface} 82%, transparent)`);
+      root.style.setProperty("--glass-light-bg", `color-mix(in srgb, ${visualStyle.colors.surfaceLight} 84%, transparent)`);
+    }
+  }, [activePalette, skin, visualStyle]);
 
   if (windowLabel !== "main") {
     return <WidgetWindow widgetId={windowLabel} />;

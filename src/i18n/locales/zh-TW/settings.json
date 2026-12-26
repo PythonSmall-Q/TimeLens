@@ -92,6 +92,13 @@
     "minuteUnit": "分"
   },
   "startup": {
+    "adminTitle": "Administrator mode",
+    "adminRestart": "Restart as administrator",
+    "adminActive": "Running as administrator",
+    "adminConfirm": "Restart TimeLens as administrator? Windows will request confirmation.",
+    "adminHint": "This restart is optional and requires Windows UAC approval. Future normal and startup launches are unchanged.",
+    "adminUnavailable": "Administrator restart is unavailable for Microsoft Store installations.",
+    "adminStatusFailed": "Could not determine administrator mode.",
     "title": "啟動",
     "launchAtStartup": "開機自啟動",
     "silentStartup": "靜默啟動（啟動到托盤）",
@@ -291,6 +298,43 @@
     "writeFrequency": "最近 24 小時寫入：{{day}}，最近 7 天：{{week}}",
     "fields": "正在記錄的字段",
     "noWrites": "暫無最近寫入"
+  },
+  "visualStudio": {
+    "navigation": "Navigation customization",
+    "navigationHint": "Reorder or hide pages; Settings always remains visible. Customize dashboard content on the home customization page.",
+    "moveUp": "Move {{name}} up",
+    "moveDown": "Move {{name}} down",
+    "resetNavigation": "Reset navigation",
+    "title": "Visual Studio",
+    "description": "Choose a rendering style and customize its colors. Changes are shared with open widget windows.",
+    "mode": "Rendering style",
+    "modes": {
+      "classic": "Classic",
+      "flow": "Flowing color",
+      "gradient": "Gradient",
+      "custom": "Custom colors"
+    },
+    "startColor": "Start color",
+    "endColor": "End color",
+    "reset": "Reset appearance",
+    "syncFailed": "Could not synchronize the appearance with other windows.",
+    "colors": {
+      "appBg": "Background",
+      "surface": "Surface",
+      "surfaceLight": "Light surface",
+      "surfaceCard": "Cards",
+      "surfaceHover": "Hover",
+      "surfaceBorder": "Border",
+      "textPrimary": "Primary text",
+      "textSecondary": "Secondary text",
+      "textMuted": "Muted text",
+      "accentBlue": "Blue accent",
+      "accentPurple": "Purple accent",
+      "accentTeal": "Teal accent",
+      "accentGreen": "Green accent",
+      "accentRed": "Red accent",
+      "accentOrange": "Orange accent"
+    }
   },
   "extensionBridge": {
     "title": "本機 API / 擴充功能網橋",

@@ -26,6 +26,8 @@
 - **Insight Hub** — Discover "What Changed" between periods, identify distraction hotspots, and explore a unified timeline across desktop, browser, and interruptions.
 - **Floating Widgets** — Transparent, frameless, always-on-top overlays: analog/digital clock, drag-reorder to-do list, multi-mode timer, sticky notes, habit tracker, and desktop pet.
 - **Glassmorphic UI** — Dark-first design with backdrop blur, subtle transparency, and gradient accents throughout.
+- **Custom appearance and navigation** — Settings → Appearance offers classic, flowing, gradient, and individually customized colors, plus navigation ordering and visibility. Dashboard cards remain configurable from the home customization page.
+- **Optional Windows administrator mode** — Settings → Startup can restart a direct installation as administrator with a Windows UAC prompt. This is a one-time choice and does not change automatic startup; Microsoft Store installations are not supported.
 - **App Limits & Goals** — Set daily limits and productivity goals for apps or categories, with progressive notifications before you exceed them.
 - **Focus Mode** — One-click focus sessions with automatic rules and deep-work time logging.
 - **Browser & VS Code Integration** — Browser extension captures domain-level web usage; VS Code extension tracks coding time by language and project.

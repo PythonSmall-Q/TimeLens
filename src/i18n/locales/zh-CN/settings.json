@@ -92,6 +92,13 @@
     "minuteUnit": "分"
   },
   "startup": {
+    "adminTitle": "管理员模式",
+    "adminRestart": "以管理员身份重新启动",
+    "adminActive": "正在以管理员身份运行",
+    "adminConfirm": "确定以管理员身份重新启动 TimeLens 吗？Windows 将请求确认。",
+    "adminHint": "此操作需经 Windows UAC 同意，仅影响本次启动；以后正常启动和开机启动不受影响。",
+    "adminUnavailable": "Microsoft Store 安装版本不支持以管理员身份重新启动。",
+    "adminStatusFailed": "无法获取管理员模式状态。",
     "title": "启动",
     "launchAtStartup": "开机自启动",
     "silentStartup": "静默启动（启动到托盘）",
@@ -291,6 +298,43 @@
     "writeFrequency": "最近 24 小时写入：{{day}}，最近 7 天：{{week}}",
     "fields": "正在记录的字段",
     "noWrites": "暂无最近写入"
+  },
+  "visualStudio": {
+    "navigation": "导航自定义",
+    "navigationHint": "调整顺序或隐藏页面；设置始终可见。仪表盘内容可在主页自定义中配置。",
+    "moveUp": "将{{name}}上移",
+    "moveDown": "将{{name}}下移",
+    "resetNavigation": "重置导航",
+    "title": "视觉工作室",
+    "description": "选择渲染方式并自定义颜色。更改会同步到已打开的小组件窗口。",
+    "mode": "渲染方式",
+    "modes": {
+      "classic": "经典",
+      "flow": "流动色",
+      "gradient": "渐变色",
+      "custom": "自定义颜色"
+    },
+    "startColor": "起始颜色",
+    "endColor": "结束颜色",
+    "reset": "重置外观",
+    "syncFailed": "无法将外观同步到其他窗口。",
+    "colors": {
+      "appBg": "背景",
+      "surface": "界面",
+      "surfaceLight": "浅色界面",
+      "surfaceCard": "卡片",
+      "surfaceHover": "悬停",
+      "surfaceBorder": "边框",
+      "textPrimary": "主要文字",
+      "textSecondary": "次要文字",
+      "textMuted": "弱化文字",
+      "accentBlue": "蓝色强调色",
+      "accentPurple": "紫色强调色",
+      "accentTeal": "青色强调色",
+      "accentGreen": "绿色强调色",
+      "accentRed": "红色强调色",
+      "accentOrange": "橙色强调色"
+    }
   },
   "extensionBridge": {
     "title": "本地 API / 扩展网桥",

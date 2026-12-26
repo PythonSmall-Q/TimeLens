@@ -4,6 +4,22 @@ All notable changes to TimeLens are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ---
 
+## [2.3.2] - 2026-12-26
+
+### Added
+
+- **Visual Studio** — choose classic, flowing-color, gradient, or custom-color rendering; configure gradient colors and individual surface, text, and accent colors.
+- **Navigation customization** — reorder or hide navigation entries while keeping Settings available.
+- **Optional administrator restart** — Windows users with a direct installation can choose to restart once with administrator privileges after approving the Windows UAC prompt; normal startup is unchanged.
+
+### Changed
+
+- **Application shell** — refreshed the main window with a page header and search shortcut while preserving existing pages and dashboard customization.
+
+### Fixed
+
+- **Visual preferences** — synchronize visual style and custom colors to open widget windows, and honor reduced-motion settings for flowing backgrounds.
+
 ## [2.3.1] - 2026-12-26
 
 ### Added
