@@ -1,4 +1,5 @@
 {
+  "invalidStream": "Invalid streamed response",
   "navTitle": "AI 인사이트",
   "pageTitle": "AI 인사이트",
   "pageSubtitle": "AI에게 화면 사용 시간과 생산성 습관을 분석해 달라고 요청하세요.",

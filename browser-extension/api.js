@@ -65,10 +65,14 @@ export async function discoverApiBaseUrl() {
   log("Cache mode:", cacheMode, "cacheMs:", cacheMs);
 
   const portsToTry = [];
+  if (manualPortDisabledUntil > 0 && now >= manualPortDisabledUntil) {
+    manualPortFailureCount = 0;
+    manualPortDisabledUntil = 0;
+  }
   const manualPortAllowed =
     manualPort > 0 &&
     manualPort <= 65535 &&
-    now > manualPortDisabledUntil &&
+    now >= manualPortDisabledUntil &&
     manualPortFailureCount < MANUAL_PORT_FAILURE_THRESHOLD;
 
   log("Manual port:", manualPort, "allowed:", manualPortAllowed, "failureCount:", manualPortFailureCount, "disabledUntil:", manualPortDisabledUntil);
@@ -78,25 +82,21 @@ export async function discoverApiBaseUrl() {
   }
   for (let offset = 0; offset <= API_PORT_FALLBACK_COUNT; offset += 1) {
     const port = DEFAULT_API_PORT + offset;
+    if (port === manualPort && !manualPortAllowed && manualPortDisabledUntil > now) continue;
     if (!portsToTry.includes(port)) {
       portsToTry.push(port);
     }
   }
   log("Will scan", portsToTry.length, "ports, first few:", portsToTry.slice(0, 5));
 
-  let manualPortTried = false;
   for (const port of portsToTry) {
-    if (port === manualPort) {
-      manualPortTried = true;
-    }
     const baseUrl = `http://127.0.0.1:${port}`;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 800);
     try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 800);
       const response = await fetch(`${baseUrl}/api/status`, {
         signal: controller.signal,
       });
-      clearTimeout(timeout);
       if (response.ok) {
         const data = await response.json();
         if (data && typeof data.version === "string") {
@@ -114,15 +114,16 @@ export async function discoverApiBaseUrl() {
     } catch (error) {
       // port not reachable — try next
       log("Port", port, "unreachable:", error?.name || error?.message || error);
+    } finally {
+      clearTimeout(timeout);
     }
-  }
-
-  if (manualPortTried) {
-    manualPortFailureCount += 1;
-    logWarn("Manual port", manualPort, "failed; count:", manualPortFailureCount, "/", MANUAL_PORT_FAILURE_THRESHOLD);
-    if (manualPortFailureCount >= MANUAL_PORT_FAILURE_THRESHOLD) {
-      manualPortDisabledUntil = now + 5 * 60 * 1000;
-      logWarn("Manual port temporarily disabled until", new Date(manualPortDisabledUntil).toISOString());
+    if (port === manualPort && manualPortAllowed) {
+      manualPortFailureCount += 1;
+      logWarn("Manual port", manualPort, "failed; count:", manualPortFailureCount, "/", MANUAL_PORT_FAILURE_THRESHOLD);
+      if (manualPortFailureCount >= MANUAL_PORT_FAILURE_THRESHOLD) {
+        manualPortDisabledUntil = now + 5 * 60 * 1000;
+        logWarn("Manual port temporarily disabled until", new Date(manualPortDisabledUntil).toISOString());
+      }
     }
   }
 
@@ -147,6 +148,12 @@ export function resetManualPortFailureTracking() {
   manualPortFailureCount = 0;
   manualPortDisabledUntil = 0;
 }
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== "local" || !Object.values(STORAGE_KEYS).some((key) => key in changes)) return;
+  clearApiBaseUrlCache();
+  resetManualPortFailureTracking();
+});
 
 export const API_STORAGE_KEYS = STORAGE_KEYS;
 export const DEFAULT_CACHE_SECONDS_VALUE = DEFAULT_CACHE_SECONDS;

@@ -1,4 +1,5 @@
 {
+  "invalidStream": "串流回應格式無效。",
   "navTitle": "AI 洞察",
   "pageTitle": "AI 洞察",
   "pageSubtitle": "讓 AI 分析你的螢幕使用時間與生產力習慣。",

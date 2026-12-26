@@ -26,6 +26,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Widget interactions** — preserve note drafts when switching notes, honor the clock's seconds setting in analog mode, refresh focus session status, and reset habits at local midnight.
 - **Todo widgets** — notify other open todo windows when tasks change.
 - **Quick capture notes** — deliver saved captures to note widgets after they reopen, recover older captures, and report save or synchronization failures.
+- **AI streaming** — preserve responses split across network chunks and report malformed stream events.
+- **Browser connection recovery** — retry failed manual API ports after the cooldown and invalidate cached connection settings across extension contexts.
 
 ## [2.3.1] - 2026-12-26
 

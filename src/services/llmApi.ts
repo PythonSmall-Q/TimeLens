@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import i18n from "@/i18n/config";
 import type {
   LlmConfig,
   StreamChatOptions,
@@ -94,36 +95,67 @@ export async function streamChatCompletion(options: StreamChatOptions): Promise<
 
     const reader = response.body.getReader();
     const decoder = new TextDecoder("utf-8");
-    let done = false;
+    let buffer = "";
+    let eventData: string[] = [];
 
-    while (!done) {
-      const { value, done: readerDone } = await reader.read();
-      done = readerDone;
-      if (!value) continue;
+    const dispatchEvent = (): boolean => {
+      if (eventData.length === 0) return false;
+      const data = eventData.join("\n").trim();
+      eventData = [];
+      if (data === "[DONE]") return true;
+      let parsed: { choices?: { delta?: { content?: unknown } }[]; error?: { message?: string } } | null;
+      try {
+        parsed = JSON.parse(data);
+      } catch {
+        throw new Error(i18n.t("llm:invalidStream"));
+      }
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error(i18n.t("llm:invalidStream"));
+      }
+      if (parsed.error?.message) throw new Error(parsed.error.message);
+      const delta = parsed.choices?.[0]?.delta?.content;
+      if (typeof delta === "string") onChunk(delta);
+      return false;
+    };
 
-      const chunk = decoder.decode(value, { stream: true });
-      const lines = chunk.split("\n").filter((line) => line.trim().startsWith("data:"));
+    const processLine = (line: string): boolean => {
+      if (line === "") return dispatchEvent();
+      if (line.startsWith("data:")) {
+        const value = line.slice(5);
+        eventData.push(value.startsWith(" ") ? value.slice(1) : value);
+      }
+      return false;
+    };
 
-      for (const line of lines) {
-        const data = line.slice(5).trim();
-        if (data === "[DONE]") {
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (value) buffer += decoder.decode(value, { stream: true });
+        if (done) buffer += decoder.decode();
+        let newline = buffer.search(/[\r\n]/);
+        while (newline !== -1) {
+          if (buffer[newline] === "\r" && newline === buffer.length - 1 && !done) break;
+          const line = buffer.slice(0, newline);
+          const separatorLength = buffer[newline] === "\r" && buffer[newline + 1] === "\n" ? 2 : 1;
+          buffer = buffer.slice(newline + separatorLength);
+          if (processLine(line)) {
+            onDone();
+            return;
+          }
+          newline = buffer.search(/[\r\n]/);
+        }
+        if (done) {
+          if ((buffer && processLine(buffer)) || dispatchEvent()) {
+            onDone();
+            return;
+          }
           onDone();
           return;
         }
-
-        try {
-          const parsed = JSON.parse(data);
-          const delta = parsed.choices?.[0]?.delta?.content;
-          if (typeof delta === "string") {
-            onChunk(delta);
-          }
-        } catch {
-          // Ignore malformed SSE lines.
-        }
       }
+    } finally {
+      reader.releaseLock();
     }
-
-    onDone();
   } catch (error) {
     onError(error instanceof Error ? error : new Error(String(error)));
   }

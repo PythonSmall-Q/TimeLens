@@ -41,6 +41,9 @@ browser-extension/
 # Lint
 npm run lint
 
+# Test connection discovery
+npm test
+
 # Build for Firefox (default)
 npm run build
 
@@ -97,6 +100,9 @@ browser-extension/
 ```bash
 # 代码检查
 npm run lint
+
+# 测试连接发现
+npm test
 
 # 构建 Firefox 版本（默认）
 npm run build
