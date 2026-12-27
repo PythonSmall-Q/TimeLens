@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::{
+    body::Bytes,
     extract::ws::{Message, WebSocket},
     extract::{Query, State, WebSocketUpgrade},
     http::{HeaderMap, Method},
@@ -78,6 +79,7 @@ struct BrowserLinkResponse {
 
 #[derive(Deserialize, Serialize)]
 struct BrowserSessionInput {
+    session_id: Option<String>,
     browser_name: String,
     tab_url: String,
     host: String,
@@ -232,7 +234,7 @@ fn enforce_api_governance(
 fn verify_extension_bridge_signature(
     conn: &rusqlite::Connection,
     headers: &HeaderMap,
-    body_json: &str,
+    body: &[u8],
     client_id: &str,
     endpoint: &str,
     method: &str,
@@ -246,7 +248,7 @@ fn verify_extension_bridge_signature(
         .and_then(|h| h.to_str().ok());
 
     if let Some(sig) = provided_signature {
-        if extension_bridge_cmd::verify_request_signature(body_json.as_bytes(), sig, &key) {
+        if extension_bridge_cmd::verify_request_signature(body, sig, &key) {
             return Ok(true);
         }
         write_api_audit_log(
@@ -452,7 +454,7 @@ async fn get_browser_link(State(s): State<ApiState>, headers: HeaderMap) -> impl
 async fn post_browser_session(
     State(s): State<ApiState>,
     headers: HeaderMap,
-    Json(payload): Json<BrowserSessionInput>,
+    body: Bytes,
 ) -> impl IntoResponse {
     let endpoint = "/api/browser/session";
     let method = "POST";
@@ -460,27 +462,28 @@ async fn post_browser_session(
         return axum::http::StatusCode::INTERNAL_SERVER_ERROR;
     };
 
-    let body_json = match serde_json::to_string(&payload) {
-        Ok(j) => j,
-        Err(_) => {
-            write_api_audit_log(
-                &conn,
-                "",
-                endpoint,
-                method,
-                500,
-                "payload_serialization_failed",
-            );
-            return axum::http::StatusCode::INTERNAL_SERVER_ERROR;
-        }
-    };
-
     let bridge_auth = match verify_extension_bridge_signature(
-        &conn, &headers, &body_json, "", endpoint, method,
+        &conn, &headers, &body, "", endpoint, method,
     ) {
         Ok(b) => b,
         Err(code) => return code,
     };
+
+    let payload: BrowserSessionInput = match serde_json::from_slice(&body) {
+        Ok(payload) => payload,
+        Err(_) => {
+            write_api_audit_log(&conn, "", endpoint, method, 400, "invalid_json_payload");
+            return axum::http::StatusCode::BAD_REQUEST;
+        }
+    };
+    if payload
+        .session_id
+        .as_deref()
+        .is_some_and(|id| id.trim().is_empty() || id.len() > 128)
+    {
+        write_api_audit_log(&conn, "", endpoint, method, 400, "invalid_session_id");
+        return axum::http::StatusCode::BAD_REQUEST;
+    }
 
     let client_id = match enforce_api_governance_internal(
         &conn,
@@ -518,6 +521,7 @@ async fn post_browser_session(
     let synced_at = chrono::Local::now().to_rfc3339();
     let session = BrowserSession {
         id: None,
+        client_session_id: None,
         browser_name: payload.browser_name.clone(),
         tab_url: payload.tab_url,
         host: payload.host,
@@ -529,7 +533,13 @@ async fn post_browser_session(
         synced_at: synced_at.clone(),
     };
 
-    if db::insert_browser_session(&conn, &session).is_err() {
+    if db::insert_browser_session_with_client_id(
+        &conn,
+        &session,
+        payload.session_id.as_deref(),
+    )
+    .is_err()
+    {
         write_api_audit_log(
             &conn,
             &client_id,
@@ -554,7 +564,7 @@ async fn post_browser_session(
 async fn post_vscode_session(
     State(s): State<ApiState>,
     headers: HeaderMap,
-    Json(payload): Json<VsCodeSessionInput>,
+    body: Bytes,
 ) -> impl IntoResponse {
     let endpoint = "/api/vscode/sessions";
     let method = "POST";
@@ -562,26 +572,19 @@ async fn post_vscode_session(
         return axum::http::StatusCode::INTERNAL_SERVER_ERROR;
     };
 
-    let body_json = match serde_json::to_string(&payload) {
-        Ok(j) => j,
-        Err(_) => {
-            write_api_audit_log(
-                &conn,
-                "",
-                endpoint,
-                method,
-                500,
-                "payload_serialization_failed",
-            );
-            return axum::http::StatusCode::INTERNAL_SERVER_ERROR;
-        }
-    };
-
     let bridge_auth = match verify_extension_bridge_signature(
-        &conn, &headers, &body_json, "", endpoint, method,
+        &conn, &headers, &body, "", endpoint, method,
     ) {
         Ok(b) => b,
         Err(code) => return code,
+    };
+
+    let payload: VsCodeSessionInput = match serde_json::from_slice(&body) {
+        Ok(payload) => payload,
+        Err(_) => {
+            write_api_audit_log(&conn, "", endpoint, method, 400, "invalid_json_payload");
+            return axum::http::StatusCode::BAD_REQUEST;
+        }
     };
 
     let client_id = match enforce_api_governance_internal(
@@ -1005,4 +1008,85 @@ pub fn start_api_server(
             log::error!("Local API server error: {e}");
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::StatusCode;
+
+    fn test_state() -> ApiState {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        db::initialize(&conn).unwrap();
+        db::set_setting(&conn, "extension_bridge_key", "test-bridge-key").unwrap();
+        ApiState {
+            db: Arc::new(Mutex::new(conn)),
+            monitor_status: Arc::new(Mutex::new(Default::default())),
+            api_token: String::new(),
+        }
+    }
+
+    fn signed_headers(body: &[u8]) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        let signature = extension_bridge_cmd::sign_request_body(body, "test-bridge-key");
+        headers.insert("x-extension-signature", signature.parse().unwrap());
+        headers
+    }
+
+    #[tokio::test]
+    async fn browser_session_authenticates_the_exact_body() {
+        let state = test_state();
+        let body = Bytes::from_static(br#"{ "tab_id": 42, "title": "Tab", "browser_name": "Chrome", "tab_url": "https://example.com/", "host": "example.com", "started_at": "2026-01-01T10:00:00", "ended_at": "2026-01-01T10:01:00", "duration_seconds": 60, "locale": "en", "incognito": false }"#);
+        assert_eq!(
+            post_browser_session(State(state.clone()), signed_headers(&body), body.clone())
+                .await.into_response().status(),
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(
+            post_browser_session(State(state.clone()), HeaderMap::new(), body.clone())
+                .await.into_response().status(),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            post_browser_session(State(state), signed_headers(b"different"), body)
+                .await.into_response().status(),
+            StatusCode::FORBIDDEN
+        );
+    }
+
+    #[tokio::test]
+    async fn browser_session_retries_are_idempotent() {
+        let state = test_state();
+        let body = Bytes::from_static(br#"{"session_id":"stable-session-1","browser_name":"Chrome","tab_url":"https://example.com/","host":"example.com","title":"Tab","started_at":"2026-01-01T10:00:00","ended_at":"2026-01-01T10:01:00","duration_seconds":60,"locale":"en"}"#);
+        for _ in 0..2 {
+            assert_eq!(
+                post_browser_session(State(state.clone()), signed_headers(&body), body.clone())
+                    .await
+                    .into_response()
+                    .status(),
+                StatusCode::NO_CONTENT
+            );
+        }
+        assert_eq!(
+            db::count_browser_sessions(&state.db.lock().unwrap()).unwrap(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn vscode_session_authenticates_original_bytes_and_rejects_bad_json() {
+        let state = test_state();
+        let body = Bytes::from_static(br#"{ "duration_seconds": 60, "session_id": "test", "started_at": "2026-01-01T10:00:00Z", "ended_at": "2026-01-01T10:01:00Z", "extra": true }"#);
+        assert_eq!(
+            post_vscode_session(State(state.clone()), signed_headers(&body), body)
+                .await.into_response().status(),
+            StatusCode::NO_CONTENT
+        );
+        let invalid = Bytes::from_static(b"{");
+        assert_eq!(
+            post_vscode_session(State(state), signed_headers(&invalid), invalid)
+                .await.into_response().status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
 }

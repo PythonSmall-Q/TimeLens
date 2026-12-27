@@ -4,12 +4,71 @@ All notable changes to TimeLens are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ---
 
-## [2.3.0] - 2026-08-28
+## [2.3.2] - 2026-12-26
+
+### Added
+
+- **Visual Studio** — choose classic, flowing-color, gradient, or custom-color rendering; configure gradient colors and individual surface, text, and accent colors.
+- **Navigation customization** — reorder or hide navigation entries while keeping Settings available.
+- **Optional administrator restart** — Windows users with a direct installation can choose to restart once with administrator privileges after approving the Windows UAC prompt; normal startup is unchanged.
+- **Widget focus count** — the Widget Gateway provides an aggregate session-count query for the Focus Streak widget.
+
+### Changed
+
+- **Application shell** — refreshed the main window with a page header and search shortcut while preserving existing pages and dashboard customization.
+- **Dependency security** — updated application, browser-extension, and VS Code extension dependencies and added a browser-extension lockfile.
+- **Development and releases** — require Node.js 22.19 or newer, add a Windows Rust CI check, and package browser and VS Code extensions as tagged-release artifacts.
+- **macOS icon** — regenerated the application icon with the required sizes.
+- **Browser session data** — the browser extension sends session URLs, including any search terms in them, to the local desktop app.
+
+### Fixed
+
+- **Visual preferences** — synchronize visual style and custom colors to open widget windows, and honor reduced-motion settings for flowing backgrounds.
+- **Application startup** — restrict the administrator parent-process wait to Windows and improve startup error handling, including macOS startup paths.
+- **Timer widget** — validate countdown durations, isolate presets by widget, and cancel pending phase changes when resetting.
+- **Experience widgets** — display the active skin palette and count only completed focus sessions.
+- **Chrome extension packaging** — build the ZIP on platforms without PowerShell.
+- **Widget interactions** — preserve note drafts when switching notes, honor the clock's seconds setting in analog mode, refresh focus session status, and reset habits at local midnight.
+- **Todo widgets** — notify other open todo windows when tasks change.
+- **Quick capture notes** — deliver saved captures to note widgets after they reopen, preserve concurrent edits and captures, recover older captures, and report save or synchronization failures.
+- **AI streaming** — preserve responses split across network chunks and report malformed stream events.
+- **Browser connection recovery** — retry failed manual API ports after the cooldown and invalidate cached connection settings across extension contexts.
+- **Firefox extension compatibility** — add a background-script fallback and narrow local host permissions; Firefox 142 or newer is required.
+- **Browser popup** — show the offline state instead of failing when the desktop API is unreachable, and render session data as text.
+- **Browser session queue** — preserve newly captured sessions during synchronization, use stable IDs to avoid duplicate records on retries and after backup restore, and keep tab tracking responsive while syncing.
+- **Browser tab tracking** — ignore background-tab updates when choosing the tracked tab and preserve active sessions when another browser window closes.
+- **Browser worker lifecycle** — keep active sessions across background suspension, recover interrupted sessions using their last saved observation, and respect focus and idle state on startup.
+- **VS Code session sync** — retain updated snapshots during an in-flight send, stop pending synchronization when tracking is disabled, and avoid logging bridge-key fragments.
+
+### Known limitations
+
+- Widget layout presets do not reposition already-open windows, and the Layout Switcher lists presets without applying them.
+- Live browser lifecycle, cross-window widget behavior, and Windows UAC restart still require manual validation. Firefox lint reports a service-worker fallback warning.
+- The browser extension's development dependencies retain known advisories in the web-ext/addons-linter chain.
+
+## [2.3.1] - 2026-12-26
+
+### Added
+
+- **System theme option** — Settings now exposes automatic light/dark mode and synchronizes the choice across open widget windows.
+- **Extension bridge key controls** — Settings now displays, copies, refreshes, and safely rotates the local extension bridge key.
+
+### Changed
+
+- **Extension request authentication** — browser and VS Code session signatures are verified against the exact raw request body before JSON parsing.
+
+### Fixed
+
+- **Browser session synchronization** — browser extension sessions with additional tab metadata now pass bridge signature validation and sync to the desktop app.
+
+## [2.3.0] - 2026-10-03
 
 ### Added
 
 - **Skin Studio** — added separate local background images for the TimeLens app and widget windows, with live preview, clear/reset actions, `cover` / `contain` / `stretch` fit modes, configurable overlay strength, and per-widget skin overrides.
 - **Built-in skin palettes** — added Default, Ocean, Forest, Sunset, and Monochrome palettes that update surface, text, border, and accent colors across the app and widgets.
+- **Skin blur level** — app and widget backgrounds now have independent 0–100% blur sliders in Settings, applied live across all windows and included in skin diagnostics.
+- **Pet studio improvements** — the desktop pet gains a pack preview strip (idle/focus/rest states), favorite messages (star to save, tapped first), quiet mode (suppresses greeting rotation), scheduled appearance (active hours with overnight range support), and a compact display mode; all preferences persist per-widget through the Widget Gateway.
 - **Widget layout presets** — save, apply, replace, delete, import, and export named widget layouts; built-in Work, Focus, Break, Coding, and Review presets are created automatically.
 - **Backup-compatible layout settings** — layout presets are included in Backup & Restore packages and restored with the backup payload.
 - **Scheduled layout switching** — switch layouts automatically by local time or focus state without relying on a cloud service.
@@ -17,6 +76,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Official experience widgets** — added Skin Preview, Layout Switcher, Widget Health, and Focus Streak widgets.
 - **Widget diagnostics** — added redacted skin snapshot export, contrast checking, reduced-motion support, compact widget mode, and Widget Dev Harness diagnostics with capability simulation, hash inspection, logs, and auto-reload.
 - **Update flow tests** — added coverage for update checking, download confirmation, download progress, install confirmation, and unavailable updater states.
+- **Validation gate coverage** — added layout recovery tests (invalid bounds clamping, monitor-shrink recovery, corrupt preset merging), layout preset round-trip and profile isolation tests, skin persistence contract tests, and accessibility contract tests for motion, compact mode, and root-class theming.
 - **Scoped Local API credentials** — API credentials now have a nickname and independently configured data-access and operation permissions, with revocation and one-time secret reveal/copy behavior.
 - **Local API permission picker** — Settings now provides localized multi-select controls for the Local API's supported read, subscription, and write scopes.
 - **Animation & Motion Control Center** — Added user-selectable motion preset controls (`Full Animations`, `Reduced Motion`, `Disable All Animations`) in Settings.
@@ -28,7 +88,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Chart & Data Animations
   - Pulse & Status Effects
 - **Multi-language Support (i18n)** — Added full translation strings for all animation modes and granular toggle items across English (`en`), Simplified Chinese (`zh-CN`), and Traditional Chinese (`zh-TW`).
-
+- **Widget network consent gating** — widget `network_fetch` and `media_load` requests now require class-level consent (`network.general.http`/`https`, `media.image.remote.read`) before any outbound request, replacing the previous unauthenticated proxy behavior.
+- **Per-domain network consent** — the gateway now evaluates each network target against a built-in high-risk domain blocklist (auth, payment, file-hosting, sensitive-upload categories), per-widget domain allow/deny rules, and per-widget per-domain runtime consent (`network:domain:<host>`) with a structured `consent_required` denial so widgets prompt the user before the first request to a new domain.
+- **Remote video opt-in** — media responses with `video/` content type require a separate `media.video.remote.read` consent before the payload is returned, keeping remote video always explicit opt-in per the widget runtime policy.
+- **High-risk consent warnings** — the widget consent prompt now shows an amber warning block for high-risk scopes (detailed sessions, remote video, local API) and an info note for medium-risk scopes, with the risk level persisted alongside each grant/deny decision.
+- **Gateway query expansion** — widgets can now query `interruptions` (sliding-window interruption fragments), `hourly` (hourly usage distribution), and `health` (per-widget runtime health) through the Widget Gateway.
+- **Gateway focus session writes** — widgets can start and stop focus sessions through the new `focus_session_write` gateway capability (`settings:write` scope), with `focus-session-changed` events broadcast to subscribers after each transition.
 
 ### Changed
 
@@ -50,6 +115,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **High-Contrast Segmented Controls & Tab Buttons** — Replaced low-contrast white-on-light selection states with high-contrast `bg-accent-blue/15 text-accent-blue border border-accent-blue/30` styling across Widget Center, Browser Usage, Dashboard Insights, Quick Capture, and Timer widgets.
 - **Unified Hover Micro-Interactions** — Standardized hover states across sidebars, search buttons, settings items, and tab options to use consistent soft blue tinting (`bg-accent-blue/10 text-accent-blue`).
 - **Collapsible Widget Center Layout** — Compacted top "Layout Presets" and "Widget Health Center" cards into collapsible sections (collapsed by default) to maximize space for the main widget list.
+- **Official widget permission alignment** — official widget capabilities now match their actual gateway usage (todo/quick-capture gain write access, browser-activity gains the new `read_browser` capability, focus-coach gains write access, focus-streak gains metric read); a new permission reconciliation pass runs at widget create, open, and app startup restore to self-heal missing permissions on existing widgets while never re-granting scopes the user explicitly revoked.
+- **Remaining widget gateway migration** — Session Pulse (interruptions/hourly), Focus Coach (focus session start/stop), Widget Health (runtime health), and Focus Streak (focus sessions) now go through the Widget Gateway instead of direct Tauri API calls.
 
 ### Fixed
 
@@ -68,11 +135,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Sidebar Hover CSS Specificity** — Removed CSS `!important` overrides that interfered with hover state specificity on navigation items.
 - **Settings Card Background Noise** — Removed dark container card background wrappers around motion controls, making animation options render seamlessly as standard SettingsRows.
 - **Removed Motion Bounce & Translate Y Shifts** — Eliminated unwanted button/card jump, scale, and translateY bouncing on click and setting toggle events.
+- **Broken official widgets** — fixed todo, quick-capture, and browser-activity widgets being denied by the gateway because their install-time permissions did not cover the scopes they actually use; restored widgets self-heal automatically on next open or app launch.
 
 ### Security
 
 - **Managed local resources** — image imports enforce allowed extensions, file signatures, size limits, managed-directory boundaries, and traversal protection.
 - **Gateway request governance** — network, media, local API, and notification requests continue through permission checks, audit logging, timeouts, response limits, and normalized errors.
+- **Revocation termination** — resetting widget permissions now revokes all runtime consent decisions for that widget and emits a `widget-permission-revoked` event (`all: true`) so widgets immediately enter a degraded state; single-scope revocations are also written to the access audit log.
 - **Dependency audit** — `npm audit --audit-level=high` reports zero vulnerabilities for the v2.3.0 dependency tree.
 
 

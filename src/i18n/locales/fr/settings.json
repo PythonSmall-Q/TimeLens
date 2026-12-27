@@ -35,6 +35,9 @@
     "light": "Clair",
     "system": "Système"
   },
+  "skin": {
+    "blur": "Blur"
+  },
   "trayIconStyle": {
     "label": "Style d'icône de barre",
     "auto": "Auto",
@@ -68,6 +71,13 @@
     "minuteUnit": "min"
   },
   "startup": {
+    "adminTitle": "Mode administrateur",
+    "adminRestart": "Redémarrer en tant qu'administrateur",
+    "adminActive": "Exécution en tant qu'administrateur",
+    "adminConfirm": "Redémarrer TimeLens en tant qu'administrateur ? Windows demandera une confirmation.",
+    "adminHint": "Ce redémarrage est facultatif et nécessite l'approbation de l'UAC Windows. Les lancements normaux et au démarrage resteront inchangés.",
+    "adminUnavailable": "Le redémarrage en tant qu'administrateur n'est pas disponible pour les installations du Microsoft Store.",
+    "adminStatusFailed": "Impossible de déterminer le mode administrateur.",
     "title": "Démarrage",
     "launchAtStartup": "Lancer au démarrage",
     "silentStartup": "Démarrage silencieux (dans la barre)",
@@ -268,11 +278,55 @@
     "fields": "Champs suivis",
     "noWrites": "Aucune écriture récente"
   },
+  "visualStudio": {
+    "navigation": "Personnalisation de la navigation",
+    "navigationHint": "Réorganisez ou masquez les pages ; Paramètres reste toujours visible. Personnalisez le contenu du tableau de bord depuis la page de personnalisation de l'accueil.",
+    "moveUp": "Déplacer {{name}} vers le haut",
+    "moveDown": "Déplacer {{name}} vers le bas",
+    "resetNavigation": "Réinitialiser la navigation",
+    "title": "Studio visuel",
+    "description": "Choisissez un style de rendu et personnalisez ses couleurs. Les changements sont partagés avec les fenêtres de widgets ouvertes.",
+    "mode": "Style de rendu",
+    "modes": {
+      "classic": "Classique",
+      "flow": "Couleur fluide",
+      "gradient": "Dégradé",
+      "custom": "Couleurs personnalisées"
+    },
+    "startColor": "Couleur de début",
+    "endColor": "Couleur de fin",
+    "reset": "Réinitialiser l'apparence",
+    "syncFailed": "Impossible de synchroniser l'apparence avec les autres fenêtres.",
+    "colors": {
+      "appBg": "Arrière-plan",
+      "surface": "Surface",
+      "surfaceLight": "Surface claire",
+      "surfaceCard": "Cartes",
+      "surfaceHover": "Survol",
+      "surfaceBorder": "Bordure",
+      "textPrimary": "Texte principal",
+      "textSecondary": "Texte secondaire",
+      "textMuted": "Texte atténué",
+      "accentBlue": "Accent bleu",
+      "accentPurple": "Accent violet",
+      "accentTeal": "Accent turquoise",
+      "accentGreen": "Accent vert",
+      "accentRed": "Accent rouge",
+      "accentOrange": "Accent orange"
+    }
+  },
   "extensionBridge": {
     "title": "API locale / Pont d'extension",
     "key": "Clé de pont d'extension",
     "copyKey": "Copier la clé",
     "rotateKey": "Rotation de la clé",
+    "refreshKey": "Actualiser la clé",
+    "copied": "Clé copiée dans le presse-papiers.",
+    "copyFailed": "Impossible de copier la clé.",
+    "confirmRotateKey": "Faire tourner la clé du pont d'extension ? Les extensions connectées devront utiliser la nouvelle clé.",
+    "rotated": "Clé du pont d'extension renouvelée.",
+    "rotateFailed": "Impossible de renouveler la clé du pont d'extension.",
+    "loadFailed": "Impossible de charger la clé du pont d'extension.",
     "hint": "Utilisée pour authentifier les extensions VS Code et navigateur avec votre API locale",
     "description": "Cette clé sert à vérifier les requêtes des extensions. Gardez-la sécurisée. La rotation invalide les anciennes clés immédiatement.",
     "lastRotated": "Dernière rotation : {{time}}",

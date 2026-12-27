@@ -43,6 +43,13 @@ pub struct HourlyDistribution {
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct InterruptionPeriod {
+    pub hour: u8,
+    pub switch_count: u32,
+    pub fragment_score: f32,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct DailyUsage {
     pub date: String,
     pub total_seconds: i64,
@@ -174,6 +181,8 @@ pub struct FocusRuleMatch {
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct BrowserSession {
     pub id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_session_id: Option<String>,
     pub browser_name: String,
     pub tab_url: String,
     pub host: String,
@@ -505,6 +514,7 @@ pub enum WidgetGatewayRequestType {
     NotificationSend,
     FocusModeWrite,
     TodoWrite,
+    FocusSessionWrite,
     RuntimeInfo,
 }
 

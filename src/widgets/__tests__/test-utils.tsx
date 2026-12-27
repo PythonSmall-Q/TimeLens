@@ -5,16 +5,17 @@ import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 import enCommon from "@/i18n/locales/en/common.json";
 import enWidgets from "@/i18n/locales/en/widgets.json";
+import enSettings from "@/i18n/locales/en/settings.json";
 
 // Initialize a lightweight i18n instance for widget tests.
 i18n.use(initReactI18next).init({
   resources: {
-    en: { common: enCommon, widgets: enWidgets },
+    en: { common: enCommon, widgets: enWidgets, settings: enSettings },
   },
   lng: "en",
   fallbackLng: "en",
   defaultNS: "common",
-  ns: ["common", "widgets"],
+  ns: ["common", "widgets", "settings"],
   interpolation: { escapeValue: false },
 });
 
@@ -24,6 +25,7 @@ i18n.use(initReactI18next).init({
 const mockUnlisten = vi.fn();
 const mockWidgetGatewayRequest = vi.fn();
 const mockListenWidgetEvent = vi.fn().mockResolvedValue(mockUnlisten);
+const mockEmit = vi.fn().mockResolvedValue(undefined);
 const mockRecordWidgetPermissionAccess = vi.fn();
 const mockWidgetGrantConsent = vi.fn();
 const mockWidgetDenyConsent = vi.fn();
@@ -31,6 +33,7 @@ const mockGetCurrentWebviewWindow = vi.fn().mockReturnValue({
   close: vi.fn(),
   isFocused: vi.fn().mockResolvedValue(true),
   onFocusChanged: vi.fn().mockResolvedValue(mockUnlisten),
+  onMoved: vi.fn().mockResolvedValue(mockUnlisten),
   setMinSize: vi.fn().mockResolvedValue(undefined),
   innerSize: vi.fn().mockResolvedValue({ width: 400, height: 300 }),
   setSize: vi.fn().mockResolvedValue(undefined),
@@ -72,7 +75,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 vi.mock("@tauri-apps/api/event", () => ({
   listen: (...args: unknown[]) => mockListenWidgetEvent(...args),
-  emit: vi.fn().mockResolvedValue(undefined),
+  emit: (...args: unknown[]) => mockEmit(...args),
 }));
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({
@@ -120,6 +123,7 @@ vi.mock("@/services/tauriApi", () => ({
 }));
 
 export const mockTauriApi = {
+  emit: mockEmit,
   widgetGatewayRequest: mockWidgetGatewayRequest,
   listenWidgetEvent: mockListenWidgetEvent,
   recordWidgetPermissionAccess: mockRecordWidgetPermissionAccess,
@@ -222,10 +226,12 @@ export function mockGatewayState(initialState: Record<string, string | null>) {
 export function resetWidgetMocks() {
   vi.clearAllMocks();
   mockWidgetGatewayRequest.mockReset();
+  mockGetAllWidgets.mockReset().mockResolvedValue([]);
   mockGetCurrentWebviewWindow.mockReturnValue({
     close: vi.fn(),
     isFocused: vi.fn().mockResolvedValue(true),
     onFocusChanged: vi.fn().mockResolvedValue(mockUnlisten),
+    onMoved: vi.fn().mockResolvedValue(mockUnlisten),
     setMinSize: vi.fn().mockResolvedValue(undefined),
     innerSize: vi.fn().mockResolvedValue({ width: 400, height: 300 }),
     setSize: vi.fn().mockResolvedValue(undefined),

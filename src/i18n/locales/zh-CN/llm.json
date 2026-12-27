@@ -1,4 +1,5 @@
 {
+  "invalidStream": "流式响应格式无效。",
   "navTitle": "AI 洞察",
   "pageTitle": "AI 洞察",
   "pageSubtitle": "向 AI 提问，获取基于屏幕使用时间与专注习惯的个性化分析。",

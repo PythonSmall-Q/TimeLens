@@ -15,6 +15,8 @@
     "description": "이 위젯이 승인이 필요한 기능에 접근하려고 합니다.",
     "scopeLabel": "요청한 기능",
     "remember": "이 위젯에 대해 내 결정 기억",
+    "riskHigh": "Warning: this permission is high risk. The widget may access detailed personal data. Only allow if you trust this widget.",
+    "riskMedium": "This permission allows moderate access. Review the scope below before allowing.",
     "allow": "허용",
     "deny": "거부"
   },
@@ -135,6 +137,8 @@
     "delete": "할 일 삭제"
   },
   "timer": {
+    "invalidDuration": "1에서 999 사이의 정수 분을 입력하세요.",
+    "countdownComplete": "시간이 다 되었습니다!",
     "title": "타이머",
     "pomodoro": "뽀모도로",
     "countdown": "카운트다운",
@@ -161,6 +165,8 @@
     "manualReason": "집중 코치"
   },
   "quickCapture": {
+    "saveFailed": "저장할 수 없습니다. 다시 시도해 주세요.",
+    "syncFailed": "저장되었지만 다른 창에 알리지 못했습니다.",
     "title": "빠른 캡처",
     "todo": "할 일",
     "note": "메모",
@@ -267,6 +273,15 @@
     "comingSoon": "데스크톱 펫 위젯은 개발 중입니다. 곧 만나보세요.",
     "importSuccess": "펫 팩을 가져왔습니다.",
     "importError": "펫 팩을 가져올 수 없습니다.",
+    "settings": "Pet settings",
+    "quietMode": "Quiet mode",
+    "quietModeHint": "The pet stops rotating messages on its own.",
+    "compactMode": "Compact mode",
+    "schedule": "Scheduled appearance",
+    "scheduleStart": "Start",
+    "scheduleEnd": "End",
+    "preview": "Preview",
+    "favorite": "Favorite message",
     "fallback": {
       "name": "동반자",
       "description": "친근한 데스크톱 동반자입니다.",

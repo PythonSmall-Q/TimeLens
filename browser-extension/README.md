@@ -6,7 +6,9 @@ This directory contains the official **TimeLens Browser Extension** — a compan
 
 ## Overview
 
-The browser extension runs as a Manifest V3 service-worker extension. It records how long you spend on each browser tab (grouped by domain) and forwards the sessions to the TimeLens desktop app via its local HTTP API (`127.0.0.1:49152`). This allows TimeLens to include browser usage alongside desktop app usage in your daily screen-time reports.
+The Manifest V3 extension runs a service worker in Chromium and a background script in Firefox 142 or later. It records how long you spend on each browser tab (grouped by domain) and forwards the sessions to the TimeLens desktop app via its local HTTP API (`127.0.0.1:49152`, with fallback ports). Session URLs may include search terms and are sent to the local desktop app.
+
+Active sessions survive background suspension. After an interrupted browser shutdown, recovery stops the old session at its last saved observation rather than counting time while the browser was closed; the final interval may therefore be missing.
 
 ## Features
 
@@ -17,7 +19,7 @@ The browser extension runs as a Manifest V3 service-worker extension. It records
 | **Offline Buffering** | Sessions are queued locally when the desktop app is offline and flushed automatically once it comes back. |
 | **Popup Dashboard** | Click the toolbar icon to see today's top domains, recent sessions, and the connection status to TimeLens. |
 | **Multi-language UI** | Built-in English and Simplified Chinese support, matching the desktop app's locale. |
-| **Chrome & Firefox** | Packaged for both Chromium-based browsers and Firefox (see `scripts/build-chrome.js`). |
+| **Chrome & Firefox** | Build commands are provided for Chromium-based browsers and Firefox. |
 
 ## Architecture
 
@@ -30,7 +32,6 @@ browser-extension/
 ├── i18n.js                # Lightweight i18n helper
 ├── _locales/              # Locale strings (en, zh_CN)
 ├── icons/                 # Extension icons
-└── scripts/               # Build helpers
 ```
 
 - **`background.js`** handles `tabs`, `windows`, `idle`, and `alarms` events, maintains the active session in `chrome.storage.local`, and POSTs completed sessions to the desktop API.
@@ -41,6 +42,9 @@ browser-extension/
 ```bash
 # Lint
 npm run lint
+
+# Test connection discovery
+npm test
 
 # Build for Firefox (default)
 npm run build
@@ -64,7 +68,9 @@ npm run build:chrome
 
 ## 概述
 
-该扩展以 Manifest V3 Service Worker 形式运行。它会记录你在各个浏览器标签页上的停留时间（按域名聚合），并通过本地 HTTP API（`127.0.0.1:49152`）将使用会话转发给 TimeLens 桌面端。这样，TimeLens 就能在每日屏幕时间报告中同时展示浏览器使用情况与桌面应用使用情况。
+该 Manifest V3 扩展在 Chromium 中以 Service Worker 运行，在 Firefox 142 及更高版本中以后台脚本运行。它会记录你在各个浏览器标签页上的停留时间（按域名聚合），并通过本地 HTTP API（`127.0.0.1:49152`，支持备用端口）将使用会话转发给 TimeLens 桌面端。会话 URL 可能包含搜索词，并会发送给本地桌面端。
+
+后台休眠不会结束活动会话。浏览器异常关闭后，恢复时会按最后一次保存的观察时间结束旧会话，避免计入浏览器关闭期间的时间；因此最后一段时间可能缺失。
 
 ## 功能特性
 
@@ -75,7 +81,7 @@ npm run build:chrome
 | **离线缓冲** | 桌面端离线时，会话数据先在本地排队缓存，待桌面端恢复后自动批量上报。 |
 | **弹出面板** | 点击工具栏图标，即可查看今日热门域名、近期会话记录以及与 TimeLens 的连接状态。 |
 | **多语言界面** | 内置英文与简体中文支持，与桌面端语言设置保持一致。 |
-| **Chrome & Firefox** | 同时支持 Chromium 内核浏览器与 Firefox（参见 `scripts/build-chrome.js`）。 |
+| **Chrome & Firefox** | 提供 Chromium 内核浏览器与 Firefox 的构建命令。 |
 
 ## 架构
 
@@ -88,7 +94,6 @@ browser-extension/
 ├── i18n.js                # 轻量国际化辅助模块
 ├── _locales/              # 本地化字符串（en、zh_CN）
 ├── icons/                 # 扩展图标
-└── scripts/               # 构建脚本
 ```
 
 - **`background.js`** 负责处理 `tabs`、`windows`、`idle` 和 `alarms` 事件，将当前会话保存在 `chrome.storage.local` 中，并通过 POST 请求将已完成的会话发送至桌面端 API。
@@ -99,6 +104,9 @@ browser-extension/
 ```bash
 # 代码检查
 npm run lint
+
+# 测试连接发现
+npm test
 
 # 构建 Firefox 版本（默认）
 npm run build

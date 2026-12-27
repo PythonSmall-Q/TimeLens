@@ -15,6 +15,8 @@
     "description": "這個小元件正在請求一項需要您核准的權限。",
     "scopeLabel": "請求的權限",
     "remember": "記住我對這個小元件的選擇",
+    "riskHigh": "Warning: this permission is high risk. The widget may access detailed personal data. Only allow if you trust this widget.",
+    "riskMedium": "This permission allows moderate access. Review the scope below before allowing.",
     "allow": "允許",
     "deny": "拒絕"
   },
@@ -146,6 +148,8 @@
     "delete": "刪除待辦"
   },
   "timer": {
+    "invalidDuration": "請輸入 1 到 999 之間的整數分鐘。",
+    "countdownComplete": "倒數計時結束！",
     "title": "計時器",
     "pomodoro": "番茄鐘",
     "countdown": "倒數計時",
@@ -225,6 +229,15 @@
     "comingSoon": "桌面寵物小元件開發中，敬請期待。",
     "importSuccess": "寵物包已匯入。",
     "importError": "無法匯入寵物包。",
+    "settings": "Pet settings",
+    "quietMode": "Quiet mode",
+    "quietModeHint": "The pet stops rotating messages on its own.",
+    "compactMode": "Compact mode",
+    "schedule": "Scheduled appearance",
+    "scheduleStart": "Start",
+    "scheduleEnd": "End",
+    "preview": "Preview",
+    "favorite": "Favorite message",
     "fallback": {
       "name": "陪伴",
       "description": "一個友善的桌面夥伴。",
@@ -267,6 +280,8 @@
     "manualReason": "專注教練"
   },
   "quickCapture": {
+    "saveFailed": "儲存失敗，請重試。",
+    "syncFailed": "已儲存，但無法通知其他視窗。",
     "title": "快速記錄",
     "todo": "待辦",
     "note": "便箋",

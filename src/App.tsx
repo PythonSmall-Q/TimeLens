@@ -9,6 +9,7 @@ import { useSettingsStore } from "./stores/settingsStore";
 import { AnnouncerProvider } from "@/components/Announcer";
 import { getSkinPalette } from "@/utils/skinPalettes";
 import { getNeutralTexture } from "@/utils/skinTextures";
+import { COLOR_TOKENS, useVisualStyleStore, type ColorToken, type VisualStyle } from "@/stores/visualStyleStore";
 
 /**
  * Root component. Decides whether to render the main dashboard or a widget,
@@ -27,7 +28,10 @@ export default function App() {
   const widgetBackgroundFit = useSettingsStore((s) => s.widgetBackgroundFit);
   const appBackgroundOverlay = useSettingsStore((s) => s.appBackgroundOverlay);
   const widgetBackgroundOverlay = useSettingsStore((s) => s.widgetBackgroundOverlay);
+  const appBackgroundBlur = useSettingsStore((s) => s.appBackgroundBlur);
+  const widgetBackgroundBlur = useSettingsStore((s) => s.widgetBackgroundBlur);
   const skinPalette = useSettingsStore((s) => s.skinPalette);
+  const visualStyle = useVisualStyleStore((s) => s.visualStyle);
   const [activePalette, setActivePalette] = useState(skinPalette);
   const reducedMotion = useSettingsStore((s) => s.reducedMotion);
   const compactWidgets = useSettingsStore((s) => s.compactWidgets);
@@ -47,6 +51,8 @@ export default function App() {
     widgetFit: widgetBackgroundFit,
     appOverlay: appBackgroundOverlay,
     widgetOverlay: widgetBackgroundOverlay,
+    appBlur: appBackgroundBlur,
+    widgetBlur: widgetBackgroundBlur,
   });
 
   useEffect(() => {
@@ -105,6 +111,38 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    listen<"dark" | "light" | "system">("timelens-theme-changed", ({ payload }) => {
+      if (payload === "dark" || payload === "light" || payload === "system") {
+        useSettingsStore.setState({ theme: payload });
+      }
+    }).then((cleanup) => {
+      if (disposed) cleanup();
+      else unlisten = cleanup;
+    }).catch((error) => console.error("Failed to listen for theme changes", error));
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    listen<VisualStyle>("timelens-visual-style-changed", ({ payload }) => {
+      useVisualStyleStore.getState().setVisualStyle(payload);
+    }).then((cleanup) => {
+      if (disposed) cleanup();
+      else unlisten = cleanup;
+    }).catch((error) => console.error("Failed to listen for visual style changes", error));
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
     emit("language-changed", language).catch(() => {
       // Ignore when backend is not ready; next emit will sync menu labels.
     });
@@ -118,8 +156,10 @@ export default function App() {
       widgetFit: widgetBackgroundFit,
       appOverlay: appBackgroundOverlay,
       widgetOverlay: widgetBackgroundOverlay,
+      appBlur: appBackgroundBlur,
+      widgetBlur: widgetBackgroundBlur,
     });
-  }, [appBackgroundFit, appBackgroundImage, appBackgroundOverlay, widgetBackgroundFit, widgetBackgroundImage, widgetBackgroundOverlay]);
+  }, [appBackgroundBlur, appBackgroundFit, appBackgroundImage, appBackgroundOverlay, widgetBackgroundBlur, widgetBackgroundFit, widgetBackgroundImage, widgetBackgroundOverlay]);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
@@ -131,6 +171,8 @@ export default function App() {
         widgetFit: event.payload?.widgetFit ?? previous.widgetFit,
         appOverlay: event.payload?.appOverlay ?? previous.appOverlay,
         widgetOverlay: event.payload?.widgetOverlay ?? previous.widgetOverlay,
+        appBlur: event.payload?.appBlur ?? previous.appBlur,
+        widgetBlur: event.payload?.widgetBlur ?? previous.widgetBlur,
       }));
       if (event.payload?.skinPalette) {
         setActivePalette(event.payload.skinPalette);
@@ -149,6 +191,8 @@ export default function App() {
     root.style.setProperty("--timelens-widget-background-fit", skin.widgetFit === "stretch" ? "100% 100%" : skin.widgetFit);
     root.style.setProperty("--timelens-app-overlay", skin.app ? String(skin.appOverlay / 100) : "0");
     root.style.setProperty("--timelens-widget-overlay", skin.widget ? String(skin.widgetOverlay / 100) : "0");
+    root.style.setProperty("--timelens-app-blur", String(skin.appBlur));
+    root.style.setProperty("--timelens-widget-blur", String(skin.widgetBlur));
     root.style.setProperty("--timelens-skin-pattern", activePalette === "neutral-texture"
       ? getNeutralTexture("aurora").css
       : "none");
@@ -168,7 +212,23 @@ export default function App() {
       if (activePalette === "default") root.style.removeProperty(name);
       else root.style.setProperty(name, value);
     });
-  }, [activePalette, skin]);
+    root.dataset.visualStyle = visualStyle.mode;
+    root.style.setProperty("--visual-start", visualStyle.startColor);
+    root.style.setProperty("--visual-end", visualStyle.endColor);
+    if (visualStyle.mode === "custom") {
+      (Object.keys(COLOR_TOKENS) as ColorToken[]).forEach((token) => {
+        root.style.setProperty(COLOR_TOKENS[token], visualStyle.colors[token]);
+      });
+      root.style.setProperty("--glass-bg", `color-mix(in srgb, ${visualStyle.colors.surface} 82%, transparent)`);
+      root.style.setProperty("--glass-light-bg", `color-mix(in srgb, ${visualStyle.colors.surfaceLight} 84%, transparent)`);
+    } else if (activePalette === "default") {
+      (Object.keys(COLOR_TOKENS) as ColorToken[]).forEach((token) => {
+        root.style.removeProperty(COLOR_TOKENS[token]);
+      });
+      root.style.removeProperty("--glass-bg");
+      root.style.removeProperty("--glass-light-bg");
+    }
+  }, [activePalette, skin, visualStyle]);
 
   if (windowLabel !== "main") {
     return <WidgetWindow widgetId={windowLabel} />;

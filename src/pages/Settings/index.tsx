@@ -37,6 +37,8 @@ import type {
 import ExePickerInput from "@/components/ExePickerInput";
 import BackupSection from "./BackupSection";
 import LlmSettings from "./LlmSettings";
+import VisualStudio from "./VisualStudio";
+import NavigationStudio from "./NavigationStudio";
 
 import SettingsCard from "./SettingsCard";
 import { SKIN_PALETTES, type SkinPaletteId } from "@/utils/skinPalettes";
@@ -76,6 +78,9 @@ export default function Settings() {
   const [autoOpenWidgets, setAutoOpenWidgets] = useState(true);
   const [fadeOnBlur, setFadeOnBlur] = useState(true);
   const [installChannelInfo, setInstallChannelInfo] = useState<InstallChannelInfo | null>(null);
+  const [launchPrivilege, setLaunchPrivilege] = useState<{ supported: boolean; elevated: boolean } | null>(null);
+  const [launchPrivilegeError, setLaunchPrivilegeError] = useState<string | null>(null);
+  const [launchPrivilegeBusy, setLaunchPrivilegeBusy] = useState(false);
   const [dataHealth, setDataHealth] = useState<DataHealthSummary | null>(null);
   const [repairPreview, setRepairPreview] = useState<RepairAssistantResult | null>(null);
   const [retentionInfo, setRetentionInfo] = useState<RetentionPolicyInfo | null>(null);
@@ -124,6 +129,9 @@ export default function Settings() {
     null | "issue" | "refresh" | "allowlist" | "settings"
   >(null);
   const [apiGovernanceMessage, setApiGovernanceMessage] = useState<string | null>(null);
+  const [extensionBridgeKey, setExtensionBridgeKey] = useState<string | null>(null);
+  const [extensionBridgeBusy, setExtensionBridgeBusy] = useState<"load" | "rotate" | null>(null);
+  const [extensionBridgeMessage, setExtensionBridgeMessage] = useState<string | null>(null);
   const [trayIconStyle, setTrayIconStyleState] = useState<"auto" | "color" | "black" | "white">("auto");
   const [retentionRunning, setRetentionRunning] = useState(false);
   const [retentionRunResult, setRetentionRunResult] = useState<RetentionRunResult | null>(null);
@@ -168,7 +176,7 @@ export default function Settings() {
   const [currentProfile, setCurrentProfile] = useState<string>("default");
   const [profileDialogOpen, setProfileDialogOpen] = useState(false);
   const [newProfileName, setNewProfileName] = useState("");
-  const [profilesBusy, setProfilesBusy] = useState<boolean>();
+  const [profilesBusy, setProfilesBusy] = useState<boolean>(false);
 
   // v2.0.0 legacy data import state
   const [legacyDataInfo, setLegacyDataInfo] = useState<LegacyDataInfo | null>(null);
@@ -188,6 +196,8 @@ export default function Settings() {
     widgetBackgroundFit,
     appBackgroundOverlay,
     widgetBackgroundOverlay,
+    appBackgroundBlur,
+    widgetBackgroundBlur,
     skinPalette,
     setAppBackgroundImage,
     setWidgetBackgroundImage,
@@ -195,6 +205,8 @@ export default function Settings() {
     setWidgetBackgroundFit,
     setAppBackgroundOverlay,
     setWidgetBackgroundOverlay,
+    setAppBackgroundBlur,
+    setWidgetBackgroundBlur,
     setSkinPalette,
     monitoringActive,
     setMonitoringActive,
@@ -244,6 +256,8 @@ export default function Settings() {
       widgetFit: widgetBackgroundFit,
       appOverlay: appBackgroundOverlay,
       widgetOverlay: widgetBackgroundOverlay,
+      appBlur: appBackgroundBlur,
+      widgetBlur: widgetBackgroundBlur,
     });
   };
 
@@ -251,13 +265,16 @@ export default function Settings() {
     kind: "app" | "widget",
     fit: "cover" | "contain" | "stretch",
     overlay: number,
+    blur: number,
   ) => {
     if (kind === "app") {
       setAppBackgroundFit(fit);
       setAppBackgroundOverlay(overlay);
+      setAppBackgroundBlur(blur);
     } else {
       setWidgetBackgroundFit(fit);
       setWidgetBackgroundOverlay(overlay);
+      setWidgetBackgroundBlur(blur);
     }
     void emit("timelens-skin-changed", {
       app: appBackgroundImage,
@@ -266,6 +283,8 @@ export default function Settings() {
       widgetFit: kind === "widget" ? fit : widgetBackgroundFit,
       appOverlay: kind === "app" ? overlay : appBackgroundOverlay,
       widgetOverlay: kind === "widget" ? overlay : widgetBackgroundOverlay,
+      appBlur: kind === "app" ? blur : appBackgroundBlur,
+      widgetBlur: kind === "widget" ? blur : widgetBackgroundBlur,
     });
   };
 
@@ -428,6 +447,20 @@ export default function Settings() {
     void loadWidgetPermissions();
   }, [excludeTimelens, setIdleTimePolicy, setIgnoreSystemProcesses, setTrackWindowTitles]);
 
+  useEffect(() => {
+    let disposed = false;
+    api.getLaunchPrivilege()
+      .then((privilege) => {
+        if (disposed) return;
+        setLaunchPrivilege(privilege);
+        setLaunchPrivilegeError(null);
+      })
+      .catch(() => {
+        if (!disposed) setLaunchPrivilegeError(t("startup.adminStatusFailed"));
+      });
+    return () => { disposed = true; };
+  }, [t]);
+
   // Load per-widget auto-blur preferences when the widget list is known.
   useEffect(() => {
     const next: Record<string, boolean> = {};
@@ -506,6 +539,38 @@ export default function Settings() {
       setApiGovernanceBusy(null);
     }
   };
+
+  const loadExtensionBridgeKey = useCallback(async () => {
+    setExtensionBridgeBusy("load");
+    setExtensionBridgeMessage(null);
+    try {
+      setExtensionBridgeKey(await api.getExtensionBridgeKey());
+    } catch (error) {
+      setExtensionBridgeMessage(error instanceof Error ? error.message : t("extensionBridge.loadFailed"));
+    } finally {
+      setExtensionBridgeBusy(null);
+    }
+  }, [t]);
+
+  const rotateExtensionBridgeKey = useCallback(async () => {
+    try {
+      if (!await tauriConfirm(t("extensionBridge.confirmRotateKey"), t("extensionBridge.rotateKey"))) return;
+      setExtensionBridgeBusy("rotate");
+      setExtensionBridgeMessage(null);
+      setExtensionBridgeKey(await api.rotateExtensionBridgeKey());
+      setExtensionBridgeMessage(t("extensionBridge.rotated"));
+    } catch (error) {
+      setExtensionBridgeMessage(error instanceof Error ? error.message : t("extensionBridge.rotateFailed"));
+    } finally {
+      setExtensionBridgeBusy(null);
+    }
+  }, [t, tauriConfirm]);
+
+  useEffect(() => {
+    if (activeSection === "extensionBridge" && extensionBridgeKey === null) {
+      void loadExtensionBridgeKey();
+    }
+  }, [activeSection, extensionBridgeKey, loadExtensionBridgeKey]);
 
   const saveApiSecuritySettings = async (patch: Partial<LocalApiSecuritySettings>) => {
     setApiGovernanceBusy("settings");
@@ -935,12 +1000,19 @@ export default function Settings() {
       {/* Appearance */}
       {activeSection === "appearance" && (
       <SettingsCard icon={Moon} title={t("appearance")} description={t("appearanceDesc")}>
+        <VisualStudio />
+        <NavigationStudio />
         <SettingsRow label={t("theme.label")}>
           <div className="flex gap-2">
-            {(["dark", "light"] as const).map((th) => (
+            {(["dark", "light", "system"] as const).map((th) => (
               <button
                 key={th}
-                onClick={() => setTheme(th)}
+                onClick={() => {
+                  setTheme(th);
+                  void emit("timelens-theme-changed", th).catch((error) => {
+                    console.error("Failed to synchronize theme", error);
+                  });
+                }}
                 className={clsx(
                   "px-3 py-1.5 rounded-lg text-xs border transition-colors",
                   theme === th
@@ -1047,7 +1119,7 @@ export default function Settings() {
           >{t("skin.checkContrast")}</button>
           <button
             onClick={() => {
-              const diagnostic = { version: 1, theme, appearance: { appBackground: !!appBackgroundImage, widgetBackground: !!widgetBackgroundImage, appFit: appBackgroundFit, widgetFit: widgetBackgroundFit, appOverlay: appBackgroundOverlay, widgetOverlay: widgetBackgroundOverlay, reducedMotion, compactWidgets } };
+              const diagnostic = { version: 1, theme, appearance: { appBackground: !!appBackgroundImage, widgetBackground: !!widgetBackgroundImage, appFit: appBackgroundFit, widgetFit: widgetBackgroundFit, appOverlay: appBackgroundOverlay, widgetOverlay: widgetBackgroundOverlay, appBlur: appBackgroundBlur, widgetBlur: widgetBackgroundBlur, reducedMotion, compactWidgets } };
               const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
               const blob = new Blob([JSON.stringify(diagnostic, null, 2)], { type: "application/json" });
               const url = URL.createObjectURL(blob);
@@ -1101,16 +1173,16 @@ export default function Settings() {
         </SettingsRow>
         <div className="grid gap-3 rounded-xl border border-surface-border bg-surface-hover/30 p-3 sm:grid-cols-2">
           {([
-            ["app", t("skin.appBackground"), appBackgroundFit, appBackgroundOverlay],
-            ["widget", t("skin.widgetBackground"), widgetBackgroundFit, widgetBackgroundOverlay],
-          ] as const).map(([kind, label, fit, overlay]) => (
+            ["app", t("skin.appBackground"), appBackgroundFit, appBackgroundOverlay, appBackgroundBlur],
+            ["widget", t("skin.widgetBackground"), widgetBackgroundFit, widgetBackgroundOverlay, widgetBackgroundBlur],
+          ] as const).map(([kind, label, fit, overlay, blur]) => (
             <div key={kind} className="space-y-2">
               <p className="text-xs font-medium text-text-secondary">{label}</p>
               <label className="flex items-center justify-between gap-2 text-[11px] text-text-muted">
                 <span>{t("skin.fit")}</span>
                 <select
                   value={fit}
-                  onChange={(event) => updateSkinOptions(kind, event.target.value as "cover" | "contain" | "stretch", overlay)}
+                  onChange={(event) => updateSkinOptions(kind, event.target.value as "cover" | "contain" | "stretch", overlay, blur)}
                   className="ui-select text-xs"
                 >
                   <option value="cover">{t("skin.cover")}</option>
@@ -1126,10 +1198,23 @@ export default function Settings() {
                   max={90}
                   step={1}
                   value={overlay}
-                  onChange={(event) => updateSkinOptions(kind, fit, Number(event.target.value))}
+                  onChange={(event) => updateSkinOptions(kind, fit, Number(event.target.value), blur)}
                   className="ui-range max-w-32"
                 />
                 <span className="w-8 text-right">{overlay}%</span>
+              </label>
+              <label className="flex items-center justify-between gap-2 text-[11px] text-text-muted">
+                <span>{t("skin.blur")}</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={blur}
+                  onChange={(event) => updateSkinOptions(kind, fit, overlay, Number(event.target.value))}
+                  className="ui-range max-w-32"
+                />
+                <span className="w-8 text-right">{blur}%</span>
               </label>
             </div>
           ))}
@@ -1145,7 +1230,7 @@ export default function Settings() {
                 className="h-24 rounded-xl border border-surface-border overflow-hidden bg-surface-card"
                 style={{
                   backgroundImage: image
-                    ? `linear-gradient(rgba(20, 24, 36, ${overlay / 100}), rgba(20, 24, 36, ${overlay / 100})), url("${convertFileSrc(image)}")`
+                    ? `linear-gradient(rgb(var(--app-overlay-rgb) / ${overlay / 100}), rgb(var(--app-overlay-rgb) / ${overlay / 100})), url("${convertFileSrc(image)}")`
                     : undefined,
                   backgroundSize: image ? (fit === "stretch" ? "100% 100%" : fit) : undefined,
                   backgroundPosition: "center",
@@ -1531,6 +1616,35 @@ export default function Settings() {
   {/* Startup */}
       {activeSection === "startup" && (
       <SettingsCard icon={Rocket} title={t("startup.title")} description={t("startupDesc")}>
+        {installChannelInfo?.platform === "windows" && (
+          <div className="space-y-2 rounded-xl border border-surface-border p-3">
+            <SettingsRow label={t("startup.adminTitle")}>
+              <button
+                type="button"
+                disabled={!launchPrivilege?.supported || launchPrivilege.elevated || launchPrivilegeBusy}
+                onClick={async () => {
+                  try {
+                    if (!await tauriConfirm(t("startup.adminConfirm"), t("startup.adminTitle"))) return;
+                    setLaunchPrivilegeBusy(true);
+                    setLaunchPrivilegeError(null);
+                    await api.relaunchAsAdministrator();
+                  } catch (error) {
+                    setLaunchPrivilegeError(error instanceof Error ? error.message : String(error));
+                  } finally {
+                    setLaunchPrivilegeBusy(false);
+                  }
+                }}
+                className="ui-btn-secondary !text-xs disabled:opacity-50"
+              >
+                {launchPrivilege?.elevated ? t("startup.adminActive") : t("startup.adminRestart")}
+              </button>
+            </SettingsRow>
+            <p className="text-xs text-text-muted">
+              {launchPrivilege && !launchPrivilege.supported ? t("startup.adminUnavailable") : t("startup.adminHint")}
+            </p>
+            {launchPrivilegeError && <p role="alert" className="text-xs text-accent-red">{launchPrivilegeError}</p>}
+          </div>
+        )}
         {showStartupSettings && (
           <>
             <SettingsRow label={t("startup.launchAtStartup")}>
@@ -1661,6 +1775,10 @@ export default function Settings() {
                         } catch {
                           // ignore
                         }
+                        void emit("timelens-widget-auto-blur-changed", {
+                          widgetId: w.id,
+                          enabled: next,
+                        });
                         setWidgetAutoBlur((prev) => ({ ...prev, [w.id]: next }));
                       }}
                     />
@@ -2266,6 +2384,7 @@ export default function Settings() {
             {t("profiles.create")}
           </button>
         </div>
+        {/* eslint-disable-next-line no-constant-binary-expression -- Profile creation is deliberately disabled. */}
         {profileDialogOpen && false && (
           <div className="rounded-lg border border-surface-border bg-surface-hover/40 p-3 space-y-2">
             <p className="text-xs text-text-secondary">{t("profiles.createTitle")}</p>
@@ -2406,6 +2525,45 @@ export default function Settings() {
       {/* Extension Bridge */}
       {activeSection === "extensionBridge" && (
       <SettingsCard icon={Lock} title={t("extensionBridge.title")} description={t("extensionBridgeDesc")}>
+        <div className="rounded-lg border border-surface-border p-3 space-y-3">
+          <div className="text-xs font-semibold text-text-primary">{t("extensionBridge.key")}</div>
+          <p className="text-xs text-text-secondary">{t("extensionBridge.description")}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <code className="min-w-0 flex-1 break-all rounded-lg bg-surface-hover px-3 py-2 text-xs">
+              {extensionBridgeKey ?? (extensionBridgeBusy === "load" ? t("apiSecurity.refreshing") : t("extensionBridge.none"))}
+            </code>
+            <button
+              onClick={() => void loadExtensionBridgeKey()}
+              disabled={extensionBridgeBusy !== null}
+              className="text-xs px-3 py-1.5 rounded-xl border border-surface-border text-text-secondary hover:bg-surface-hover disabled:opacity-50"
+            >
+              {t("extensionBridge.refreshKey")}
+            </button>
+            <button
+              onClick={async () => {
+                if (!extensionBridgeKey) return;
+                try {
+                  await navigator.clipboard.writeText(extensionBridgeKey);
+                  setExtensionBridgeMessage(t("extensionBridge.copied"));
+                } catch (error) {
+                  setExtensionBridgeMessage(error instanceof Error ? error.message : t("extensionBridge.copyFailed"));
+                }
+              }}
+              disabled={!extensionBridgeKey || extensionBridgeBusy !== null}
+              className="text-xs px-3 py-1.5 rounded-xl border border-surface-border text-text-secondary hover:bg-surface-hover disabled:opacity-50"
+            >
+              {t("extensionBridge.copyKey")}
+            </button>
+            <button
+              onClick={() => void rotateExtensionBridgeKey()}
+              disabled={extensionBridgeBusy !== null}
+              className="text-xs px-3 py-1.5 rounded-xl border border-red-300/40 text-red-300 hover:bg-red-300/10 disabled:opacity-50"
+            >
+              {extensionBridgeBusy === "rotate" ? t("apiSecurity.saving") : t("extensionBridge.rotateKey")}
+            </button>
+          </div>
+          {extensionBridgeMessage && <p className="text-xs text-accent-blue">{extensionBridgeMessage}</p>}
+        </div>
         <div className="rounded-lg border border-surface-border p-3 space-y-3">
           <div className="text-xs font-semibold text-text-primary">{t("apiSecurity.title")}</div>
           <div className="grid gap-2 sm:grid-cols-3">

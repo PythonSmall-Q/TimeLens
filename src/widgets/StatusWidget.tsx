@@ -1,8 +1,9 @@
-import { useMemo, useState, useEffect } from "react";
+import { useMemo, useState, useEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { CheckSquare2, Plus, RotateCcw, X, Zap, Flame } from "lucide-react";
 import { useWidgetClient } from "@/hooks/useWidgetClient";
+import { localDateTimeString, todayString } from "@/utils/format";
 
 interface Props {
   widgetId: string;
@@ -25,13 +26,19 @@ interface HabitState {
 const STATE_KEY = "habit_board";
 
 function todayKey(): string {
-  return new Date().toISOString().slice(0, 10);
+  return todayString();
+}
+
+function nextDayKey(date: string): string {
+  const next = new Date(`${date}T00:00:00`);
+  next.setDate(next.getDate() + 1);
+  return localDateTimeString(next).slice(0, 10);
 }
 
 function yesterdayKey(): string {
   const d = new Date();
   d.setDate(d.getDate() - 1);
-  return d.toISOString().slice(0, 10);
+  return localDateTimeString(d).slice(0, 10);
 }
 
 function defaultHabits(t: (key: string, params?: Record<string, unknown>) => string): HabitItem[] {
@@ -67,8 +74,17 @@ function parseHabitState(raw: string | null, fallback: HabitItem[]): HabitState 
     const streak = typeof parsed.streak === "number" ? parsed.streak : 0;
     const lastCompletedDate = typeof parsed.lastCompletedDate === "string" ? parsed.lastCompletedDate : null;
 
+    const storedDate = typeof parsed.date === "string" ? parsed.date : "";
+    if (storedDate === nextDayKey(currentDate)) {
+      return {
+        date: currentDate,
+        habits: safeHabits,
+        streak,
+        lastCompletedDate: lastCompletedDate === storedDate ? currentDate : lastCompletedDate,
+      };
+    }
     // Day changed: keep content, reset checkboxes.
-    if (parsed.date !== currentDate) {
+    if (storedDate !== currentDate) {
       return {
         date: currentDate,
         habits: safeHabits.map((h) => ({ ...h, done: false })),
@@ -105,6 +121,7 @@ export default function StatusWidget({ widgetId }: Props) {
   const [loaded, setLoaded] = useState(false);
   const [selectedId, setSelectedId] = useState<string>("");
   const [focusActive, setFocusActive] = useState(false);
+  const [day, setDay] = useState(todayKey);
 
   useEffect(() => {
     let disposed = false;
@@ -137,6 +154,7 @@ export default function StatusWidget({ widgetId }: Props) {
     void load();
 
     const timer = window.setInterval(() => {
+      setDay(todayKey());
       client
         .query<{ active: boolean }>("focus")
         .then((r) => {
@@ -151,14 +169,23 @@ export default function StatusWidget({ widgetId }: Props) {
     };
   }, [client, t, widgetId]);
 
-  const saveState = async (next: HabitState) => {
+  const saveState = useCallback(async (next: HabitState) => {
     setState(next);
     try {
       await client.setState(STATE_KEY, serializeHabitState(next));
     } catch {
       // Keep local state even if gateway write fails.
     }
-  };
+  }, [client]);
+
+  useEffect(() => {
+    if (!loaded || state.date === day) return;
+    void saveState({
+      ...state,
+      date: day,
+      habits: state.habits.map((habit) => ({ ...habit, done: false })),
+    });
+  }, [day, loaded, saveState, state]);
 
   const computeStreak = (habits: HabitItem[], currentStreak: number, lastCompletedDate: string | null): { streak: number; lastCompletedDate: string | null } => {
     const allDone = habits.length > 0 && habits.every((h) => h.done);

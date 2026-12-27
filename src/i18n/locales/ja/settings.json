@@ -35,6 +35,9 @@
     "light": "ライト",
     "system": "システム"
   },
+  "skin": {
+    "blur": "Blur"
+  },
   "trayIconStyle": {
     "label": "トレイアイコンのスタイル",
     "auto": "自動",
@@ -68,6 +71,13 @@
     "minuteUnit": "分"
   },
   "startup": {
+    "adminTitle": "管理者モード",
+    "adminRestart": "管理者として再起動",
+    "adminActive": "管理者として実行中",
+    "adminConfirm": "管理者としてTimeLensを再起動しますか？Windowsで確認が求められます。",
+    "adminHint": "この再起動は任意で、Windows UACの承認が必要です。今後の通常起動やスタートアップ起動には影響しません。",
+    "adminUnavailable": "Microsoft Store版では管理者としての再起動を利用できません。",
+    "adminStatusFailed": "管理者モードを確認できませんでした。",
     "title": "起動",
     "launchAtStartup": "起動時に開始",
     "silentStartup": "静かな起動（トレイで開始）",
@@ -268,11 +278,55 @@
     "fields": "追跡フィールド",
     "noWrites": "最近の書き込みはまだありません"
   },
+  "visualStudio": {
+    "navigation": "ナビゲーションのカスタマイズ",
+    "navigationHint": "ページの順序を変更したり非表示にしたりできます。設定は常に表示されます。ダッシュボードの内容はホームのカスタマイズページで変更できます。",
+    "moveUp": "{{name}}を上に移動",
+    "moveDown": "{{name}}を下に移動",
+    "resetNavigation": "ナビゲーションをリセット",
+    "title": "ビジュアルスタイル",
+    "description": "表示スタイルを選び、色をカスタマイズできます。変更は開いているウィジェットウィンドウと共有されます。",
+    "mode": "表示スタイル",
+    "modes": {
+      "classic": "クラシック",
+      "flow": "流れる色",
+      "gradient": "グラデーション",
+      "custom": "カスタムカラー"
+    },
+    "startColor": "開始色",
+    "endColor": "終了色",
+    "reset": "外観をリセット",
+    "syncFailed": "他のウィンドウと外観を同期できませんでした。",
+    "colors": {
+      "appBg": "背景",
+      "surface": "サーフェス",
+      "surfaceLight": "明るいサーフェス",
+      "surfaceCard": "カード",
+      "surfaceHover": "ホバー",
+      "surfaceBorder": "境界線",
+      "textPrimary": "メインテキスト",
+      "textSecondary": "サブテキスト",
+      "textMuted": "控えめなテキスト",
+      "accentBlue": "青のアクセント",
+      "accentPurple": "紫のアクセント",
+      "accentTeal": "青緑のアクセント",
+      "accentGreen": "緑のアクセント",
+      "accentRed": "赤のアクセント",
+      "accentOrange": "オレンジのアクセント"
+    }
+  },
   "extensionBridge": {
     "title": "ローカル API / 拡張機能ブリッジ",
     "key": "拡張機能ブリッジキー",
     "copyKey": "キーをコピー",
     "rotateKey": "キーを更新",
+    "refreshKey": "キーを再読み込み",
+    "copied": "キーをクリップボードにコピーしました。",
+    "copyFailed": "キーをコピーできませんでした。",
+    "confirmRotateKey": "拡張機能ブリッジキーを更新しますか？接続済みの拡張機能には新しいキーが必要です。",
+    "rotated": "拡張機能ブリッジキーを更新しました。",
+    "rotateFailed": "拡張機能ブリッジキーを更新できませんでした。",
+    "loadFailed": "拡張機能ブリッジキーを読み込めませんでした。",
     "hint": "VS Code およびブラウザ拡張機能をローカル API で認証するために使用",
     "description": "このキーは拡張機能からのリクエストを検証するために使用されます。安全に保管してください。更新すると古いキーは即座に無効になります。",
     "lastRotated": "最終更新: {{time}}",

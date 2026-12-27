@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import {
   DndContext,
   closestCenter,
@@ -144,26 +144,13 @@ export default function TodoWidget({ widgetId }: Props) {
       return false;
     }
   });
-  const [isFocused, setIsFocused] = useState(true);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    const win = getCurrentWebviewWindow();
-    win.isFocused()
-      .then(setIsFocused)
-      .catch(() => {});
-    win.onFocusChanged(({ payload: focused }) => {
-      setIsFocused(focused);
-    })
-      .then((fn) => {
-        unlisten = fn;
-      })
-      .catch(() => {});
-    return () => {
-      unlisten?.();
-    };
-  }, []);
+  const notifyTodosChanged = () => {
+    void emit("timelens-todos-changed", { source: widgetId }).catch((error: unknown) => {
+      console.error("Failed to synchronize todos with other windows", error);
+    });
+  };
 
   useEffect(() => {
     const onChanged = () => {
@@ -242,6 +229,7 @@ export default function TodoWidget({ widgetId }: Props) {
     setTodos((prev) => [...prev, item]);
     setInput("");
     setSelectedGoalKey("");
+    notifyTodosChanged();
     inputRef.current?.focus();
   };
 
@@ -250,11 +238,13 @@ export default function TodoWidget({ widgetId }: Props) {
     setTodos((prev) =>
       prev.map((t) => (t.id === id ? { ...t, done: !t.done } : t))
     );
+    notifyTodosChanged();
   };
 
   const handleDelete = async (id: number) => {
     await client.deleteTodo(id);
     setTodos((prev) => prev.filter((t) => t.id !== id));
+    notifyTodosChanged();
   };
 
   const handleDragEnd = async (event: DragEndEvent) => {
@@ -265,21 +255,20 @@ export default function TodoWidget({ widgetId }: Props) {
     const reordered = arrayMove(todos, oldIndex, newIndex);
     setTodos(reordered);
     await client.reorderTodos(reordered.map((t) => t.id));
+    notifyTodosChanged();
   };
 
   const clearCompleted = async () => {
     const completed = todos.filter((t) => t.done);
     await Promise.all(completed.map((t) => client.deleteTodo(t.id)));
     setTodos((prev) => prev.filter((t) => !t.done));
+    notifyTodosChanged();
   };
 
   const remaining = todos.filter((t) => !t.done).length;
 
   return (
-    <div className={clsx(
-      "w-full h-full glass-card flex flex-col p-4 select-none overflow-hidden transition-all duration-200",
-      autoBlur && !isFocused && "blur-[2px] opacity-90"
-    )}>
+    <div className="w-full h-full glass-card flex flex-col p-4 select-none overflow-hidden transition-all duration-200">
       {/* Header / drag region */}
       <div data-tauri-drag-region className="flex items-center justify-between mb-3">
         <span className="text-text-muted text-xs">{t("todo.title")}</span>

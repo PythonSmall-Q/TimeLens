@@ -6,6 +6,7 @@ import { formatDuration } from "@/utils/format";
 import { todayString } from "@/utils/format";
 import clsx from "clsx";
 import { NAV_ITEMS } from "./navItems";
+import { useNavigationStore } from "@/stores/navigationStore";
 
 interface Props {
   onOpenSearch: () => void;
@@ -15,9 +16,11 @@ export default function Sidebar({ onOpenSearch }: Props) {
   const { t } = useTranslation(["common", "dashboard", "widgets", "settings", "limits", "browserUsage", "categories", "goals", "focus"]);
   const { sidebarTodaySeconds, currentApp, monitorStatus, selectedDate, periodMode } = useStatsStore();
   const showCurrentApp = periodMode === "day" && selectedDate === todayString();
+  const { order, hidden } = useNavigationStore();
+  const items = order.flatMap((path) => NAV_ITEMS.filter((item) => item.to === path && !hidden.includes(path)));
 
   return (
-    <aside className="flex flex-col h-full w-56 bg-surface-light border-r border-surface-border select-none">
+    <aside className="app-sidebar flex flex-col h-full w-56 border-r border-surface-border select-none">
       {/* Logo */}
       <div className="flex items-center gap-3 px-5 py-5 border-b border-surface-border">
         <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-accent-blue to-accent-purple flex items-center justify-center shadow-glow">
@@ -70,7 +73,7 @@ export default function Sidebar({ onOpenSearch }: Props) {
 
       {/* Navigation */}
       <nav aria-label={t("common:mainNavigation")} className="flex-1 px-3 py-3 space-y-1 overflow-y-auto">
-        {NAV_ITEMS.map(({ to, icon: Icon, labelKey }) => (
+        {items.map(({ to, icon: Icon, labelKey }) => (
           <NavLink
             key={to}
             to={to}

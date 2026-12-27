@@ -192,6 +192,7 @@ export interface WidgetPermissionAuditEntry {
 export type WidgetQueryNamespace =
   | "metrics"
   | "sessions"
+  | "session-count"
   | "categories"
   | "projects"
   | "tags"
@@ -199,7 +200,10 @@ export type WidgetQueryNamespace =
   | "rules"
   | "focus"
   | "todos"
-  | "browser";
+  | "browser"
+  | "interruptions"
+  | "hourly"
+  | "health";
 
 export interface WidgetQueryRequest {
   widget_id: string;
@@ -242,6 +246,7 @@ export type WidgetGatewayRequestType =
   | "notification_send"
   | "focus_mode_write"
   | "todo_write"
+  | "focus_session_write"
   | "runtime_info";
 
 export interface WidgetGatewayRequest {

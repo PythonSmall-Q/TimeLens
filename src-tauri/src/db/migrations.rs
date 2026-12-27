@@ -1210,6 +1210,22 @@ fn migration_014_api_token_permissions(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+fn migration_015_browser_session_idempotency(conn: &Connection) -> Result<()> {
+    let columns = super::table_columns(conn, "browser_sessions")?;
+    if !columns.contains(&"client_session_id".to_string()) {
+        conn.execute(
+            "ALTER TABLE browser_sessions ADD COLUMN client_session_id TEXT",
+            [],
+        )?;
+    }
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_browser_sessions_client_session_id
+         ON browser_sessions(client_session_id) WHERE client_session_id IS NOT NULL",
+        [],
+    )?;
+    Ok(())
+}
+
 /// The ordered list of all migrations.
 const MIGRATIONS: &[Migration] = &[
     Migration::new(1, "baseline_schema", migration_001_baseline),
@@ -1249,6 +1265,11 @@ const MIGRATIONS: &[Migration] = &[
         14,
         "api_token_permissions",
         migration_014_api_token_permissions,
+    ),
+    Migration::new(
+        15,
+        "browser_session_idempotency",
+        migration_015_browser_session_idempotency,
     ),
 ];
 

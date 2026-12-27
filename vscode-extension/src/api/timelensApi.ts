@@ -201,10 +201,7 @@ export async function postVsCodeSession(
   const resolvedBaseUrl = await resolveApiBaseUrl(apiBaseUrl);
   const url = `${resolvedBaseUrl.replace(/\/$/, "")}/api/vscode/sessions`;
 
-  // Build canonical JSON matching serde_json's re-serialization of VsCodeSessionInput.
-  // The server verifies the signature against serde_json::to_string(&deserialized_payload),
-  // which always includes optional fields as explicit null and uses the struct field order.
-  // Without this normalization the HMAC never matches.
+  // Preserve the canonical form required by older desktop releases.
   const canonical = {
     session_id: payload.session_id,
     started_at: payload.started_at,

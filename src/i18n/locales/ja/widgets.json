@@ -15,6 +15,8 @@
     "description": "This widget is trying to access a capability that requires your approval.",
     "scopeLabel": "Requested capability",
     "remember": "Remember my decision for this widget",
+    "riskHigh": "Warning: this permission is high risk. The widget may access detailed personal data. Only allow if you trust this widget.",
+    "riskMedium": "This permission allows moderate access. Review the scope below before allowing.",
     "allow": "Allow",
     "deny": "Deny"
   },
@@ -135,6 +137,8 @@
     "delete": "Delete todo"
   },
   "timer": {
+    "invalidDuration": "1～999分の整数を入力してください。",
+    "countdownComplete": "時間切れです！",
     "title": "Timer",
     "pomodoro": "Pomodoro",
     "countdown": "Countdown",
@@ -214,6 +218,15 @@
     "comingSoon": "Desktop pet widget is under development. Stay tuned.",
     "importSuccess": "Pet pack imported.",
     "importError": "Could not import pet pack.",
+    "settings": "Pet settings",
+    "quietMode": "Quiet mode",
+    "quietModeHint": "The pet stops rotating messages on its own.",
+    "compactMode": "Compact mode",
+    "schedule": "Scheduled appearance",
+    "scheduleStart": "Start",
+    "scheduleEnd": "End",
+    "preview": "Preview",
+    "favorite": "Favorite message",
     "fallback": {
       "name": "Companion",
       "description": "A friendly desktop companion.",
@@ -239,6 +252,8 @@
     "manualReason": "Focus coach"
   },
   "quickCapture": {
+    "saveFailed": "保存できませんでした。もう一度お試しください。",
+    "syncFailed": "保存しましたが、他のウィンドウに通知できませんでした。",
     "title": "Quick Capture",
     "todo": "Todo",
     "note": "Note",
