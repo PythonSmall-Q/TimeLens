@@ -2626,7 +2626,21 @@ mod tests {
             .unwrap();
         upsert_browser_session_from_backup(&conn, &make_session(12, "session-b", "Original B"))
             .unwrap();
-        upsert_browser_session_from_backup(&conn, &make_session(11, "session-b", "Restored B"))
+        let id_a: i64 = conn
+            .query_row(
+                "SELECT id FROM browser_sessions WHERE client_session_id = 'session-a'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let id_b: i64 = conn
+            .query_row(
+                "SELECT id FROM browser_sessions WHERE client_session_id = 'session-b'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        upsert_browser_session_from_backup(&conn, &make_session(id_a, "session-b", "Restored B"))
             .unwrap();
 
         let rows: Vec<(i64, String, String)> = {
@@ -2642,8 +2656,8 @@ mod tests {
         assert_eq!(
             rows,
             vec![
-                (11, "session-a".to_string(), "Original A".to_string()),
-                (12, "session-b".to_string(), "Restored B".to_string()),
+                (id_a, "session-a".to_string(), "Original A".to_string()),
+                (id_b, "session-b".to_string(), "Restored B".to_string()),
             ]
         );
     }
@@ -2669,10 +2683,18 @@ mod tests {
         )
         .unwrap();
 
+        let local_id: i64 = conn
+            .query_row(
+                "SELECT id FROM browser_sessions WHERE client_session_id = 'session-a'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+
         upsert_browser_session_from_backup(
             &conn,
             &crate::models::BrowserSession {
-                id: Some(11),
+                id: Some(local_id),
                 client_session_id: Some("session-new".to_string()),
                 browser_name: "Firefox".to_string(),
                 tab_url: "https://example.com/new".to_string(),
@@ -2698,8 +2720,12 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(rows.len(), 2);
-        assert!(rows.iter().any(|(_, id, title)| id == "session-a" && title == "Original A"));
-        assert!(rows.iter().any(|(_, id, title)| id == "session-new" && title == "Restored New"));
+        assert!(rows.iter().any(|(id, stable_id, title)|
+            *id == local_id && stable_id == "session-a" && title == "Original A"
+        ));
+        assert!(rows.iter().any(|(id, stable_id, title)|
+            *id != local_id && stable_id == "session-new" && title == "Restored New"
+        ));
     }
 
     /// Insert an app_usage segment whose activity starts at `first_seen`.

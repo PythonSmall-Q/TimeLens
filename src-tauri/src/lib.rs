@@ -1394,11 +1394,8 @@ fn relaunch_parent_pid(args: impl Iterator<Item = String>) -> Option<u32> {
 
 #[cfg(target_os = "windows")]
 fn wait_for_process_exit(pid: u32) -> Result<(), String> {
-    use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::Threading::{
-        OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE, WAIT_FAILED, WAIT_OBJECT_0,
-        WAIT_TIMEOUT,
-    };
+    use windows::Win32::Foundation::{CloseHandle, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT};
+    use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
 
     if let Ok(process) = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) } {
         let started_waiting = std::time::Instant::now();
