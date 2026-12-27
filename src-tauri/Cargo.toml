@@ -74,7 +74,7 @@ zbus = { version = "4", default-features = true }
 incremental = true
 
 [profile.release]
-panic = "abort"
+panic = "unwind"
 codegen-units = 1
 lto = true
 opt-level = "s"
