@@ -148,6 +148,8 @@
     "delete": "刪除待辦"
   },
   "timer": {
+    "invalidDuration": "請輸入 1 到 999 之間的整數分鐘。",
+    "countdownComplete": "倒數計時結束！",
     "title": "計時器",
     "pomodoro": "番茄鐘",
     "countdown": "倒數計時",
@@ -278,6 +280,8 @@
     "manualReason": "專注教練"
   },
   "quickCapture": {
+    "saveFailed": "儲存失敗，請重試。",
+    "syncFailed": "已儲存，但無法通知其他視窗。",
     "title": "快速記錄",
     "todo": "待辦",
     "note": "便箋",

@@ -8,7 +8,7 @@ This document covers everything needed to set up a full development environment,
 
 | Tool | Minimum version | Install |
 |------|----------------|---------|
-| Node.js | 18 | https://nodejs.org |
+| Node.js | ≥ 22.19 | https://nodejs.org |
 | Rust | 1.77 | https://rustup.rs |
 | Tauri CLI | 2.x | `cargo install tauri-cli --version "^2"` |
 | WebView2 (Windows) | Any | Bundled with Windows 11; [standalone installer](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) for Windows 10 |

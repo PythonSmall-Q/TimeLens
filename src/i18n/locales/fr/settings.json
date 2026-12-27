@@ -71,6 +71,13 @@
     "minuteUnit": "min"
   },
   "startup": {
+    "adminTitle": "Mode administrateur",
+    "adminRestart": "Redémarrer en tant qu'administrateur",
+    "adminActive": "Exécution en tant qu'administrateur",
+    "adminConfirm": "Redémarrer TimeLens en tant qu'administrateur ? Windows demandera une confirmation.",
+    "adminHint": "Ce redémarrage est facultatif et nécessite l'approbation de l'UAC Windows. Les lancements normaux et au démarrage resteront inchangés.",
+    "adminUnavailable": "Le redémarrage en tant qu'administrateur n'est pas disponible pour les installations du Microsoft Store.",
+    "adminStatusFailed": "Impossible de déterminer le mode administrateur.",
     "title": "Démarrage",
     "launchAtStartup": "Lancer au démarrage",
     "silentStartup": "Démarrage silencieux (dans la barre)",
@@ -270,6 +277,43 @@
     "writeFrequency": "Écritures dernières 24h : {{day}}, 7j : {{week}}",
     "fields": "Champs suivis",
     "noWrites": "Aucune écriture récente"
+  },
+  "visualStudio": {
+    "navigation": "Personnalisation de la navigation",
+    "navigationHint": "Réorganisez ou masquez les pages ; Paramètres reste toujours visible. Personnalisez le contenu du tableau de bord depuis la page de personnalisation de l'accueil.",
+    "moveUp": "Déplacer {{name}} vers le haut",
+    "moveDown": "Déplacer {{name}} vers le bas",
+    "resetNavigation": "Réinitialiser la navigation",
+    "title": "Studio visuel",
+    "description": "Choisissez un style de rendu et personnalisez ses couleurs. Les changements sont partagés avec les fenêtres de widgets ouvertes.",
+    "mode": "Style de rendu",
+    "modes": {
+      "classic": "Classique",
+      "flow": "Couleur fluide",
+      "gradient": "Dégradé",
+      "custom": "Couleurs personnalisées"
+    },
+    "startColor": "Couleur de début",
+    "endColor": "Couleur de fin",
+    "reset": "Réinitialiser l'apparence",
+    "syncFailed": "Impossible de synchroniser l'apparence avec les autres fenêtres.",
+    "colors": {
+      "appBg": "Arrière-plan",
+      "surface": "Surface",
+      "surfaceLight": "Surface claire",
+      "surfaceCard": "Cartes",
+      "surfaceHover": "Survol",
+      "surfaceBorder": "Bordure",
+      "textPrimary": "Texte principal",
+      "textSecondary": "Texte secondaire",
+      "textMuted": "Texte atténué",
+      "accentBlue": "Accent bleu",
+      "accentPurple": "Accent violet",
+      "accentTeal": "Accent turquoise",
+      "accentGreen": "Accent vert",
+      "accentRed": "Accent rouge",
+      "accentOrange": "Accent orange"
+    }
   },
   "extensionBridge": {
     "title": "API locale / Pont d'extension",

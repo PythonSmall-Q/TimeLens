@@ -3,10 +3,69 @@ import type { AnalysisRange, ChatMessage, LlmDataSharing } from "@/types/llm";
 import {
   buildScreenTimeContext,
   getRangeDates,
+  streamChatCompletion,
   stripHiddenFlag,
   type CustomRange,
   type ScreenTimeContextOptions,
 } from "./llmApi";
+
+describe("streamChatCompletion", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function mockStream(chunks: Uint8Array[]) {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(new ReadableStream({
+      start(controller) {
+        chunks.forEach((chunk) => controller.enqueue(chunk));
+        controller.close();
+      },
+    }))));
+  }
+
+  it("reassembles fragmented UTF-8 and SSE events before delivering chunks", async () => {
+    const bytes = new TextEncoder().encode(
+      'data: {"choices":[{"delta":{"content":"你"}}]}\r\n\r\n'
+      + 'data: {"choices":\rdata: [{"delta":{"content":"好"}}]}\r\r'
+      + 'data: [DONE]\n\n'
+    );
+    mockStream(Array.from(bytes, (byte) => new Uint8Array([byte])));
+    const onChunk = vi.fn();
+    const onDone = vi.fn();
+    const onError = vi.fn();
+    await streamChatCompletion({
+      baseUrl: "https://example.test", apiKey: "test", model: "test", messages: [],
+      onChunk, onDone, onError,
+    });
+    expect(onChunk.mock.calls.map(([chunk]) => chunk)).toEqual(["你", "好"]);
+    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("dispatches a final event even without a trailing newline", async () => {
+    mockStream([new TextEncoder().encode('data: {"choices":[{"delta":{"content":"last"}}]}')]);
+    const onChunk = vi.fn();
+    const onDone = vi.fn();
+    const onError = vi.fn();
+    await streamChatCompletion({
+      baseUrl: "https://example.test", apiKey: "test", model: "test", messages: [],
+      onChunk, onDone, onError,
+    });
+    expect(onChunk).toHaveBeenCalledWith("last");
+    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("reports invalid event data instead of silently dropping it", async () => {
+    mockStream([new TextEncoder().encode("data: {invalid}\n\n")]);
+    const onDone = vi.fn();
+    const onError = vi.fn();
+    await streamChatCompletion({
+      baseUrl: "https://example.test", apiKey: "test", model: "test", messages: [],
+      onChunk: vi.fn(), onDone, onError,
+    });
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: "Invalid streamed response" }));
+    expect(onDone).not.toHaveBeenCalled();
+  });
+});
 
 const makeDataSharing = (overrides: Partial<LlmDataSharing> = {}): LlmDataSharing => ({
   total_time: true,

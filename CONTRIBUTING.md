@@ -7,7 +7,7 @@ Thank you for your interest in contributing! Please follow these guidelines to k
 ## Development Setup
 
 ```bash
-# Prerequisites: Node.js ≥ 18, Rust ≥ 1.77, Tauri CLI 2.x
+# Prerequisites: Node.js ≥ 22.19, Rust ≥ 1.77, Tauri CLI 2.x
 
 git clone https://github.com/PythonSmall-Q/TimeLens.git
 cd TimeLens

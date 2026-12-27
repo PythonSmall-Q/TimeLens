@@ -24,7 +24,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - name: Install dependencies
@@ -38,6 +38,15 @@ jobs:
 
       - name: Unit tests
         run: npm test
+
+      - name: Browser extension tests
+        run: npm test --prefix browser-extension
+
+      - name: Install VS Code extension dependencies
+        run: npm ci --prefix vscode-extension
+
+      - name: VS Code extension tests
+        run: npm test --prefix vscode-extension
 
   rust:
     name: Rust check & test
@@ -76,6 +85,19 @@ jobs:
         working-directory: src-tauri
         run: cargo test --lib
 
+  windows-rust:
+    name: Windows Rust check
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Cargo check
+        working-directory: src-tauri
+        run: cargo check --lib
+
   tauri-build:
     name: Tauri build smoke test
     runs-on: ubuntu-latest
@@ -88,7 +110,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - name: Install dependencies
@@ -132,7 +154,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - name: Install dependencies

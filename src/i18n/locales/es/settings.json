@@ -71,6 +71,13 @@
     "minuteUnit": "min"
   },
   "startup": {
+    "adminTitle": "Modo de administrador",
+    "adminRestart": "Reiniciar como administrador",
+    "adminActive": "Ejecutando como administrador",
+    "adminConfirm": "¿Reiniciar TimeLens como administrador? Windows solicitará confirmación.",
+    "adminHint": "Este reinicio es opcional y requiere la aprobación del UAC de Windows. Los próximos inicios normales y automáticos no cambiarán.",
+    "adminUnavailable": "El reinicio como administrador no está disponible para instalaciones de Microsoft Store.",
+    "adminStatusFailed": "No se pudo determinar el modo de administrador.",
     "title": "Inicio",
     "launchAtStartup": "Lanzar al inicio",
     "silentStartup": "Inicio silencioso (iniciar en bandeja)",
@@ -270,6 +277,43 @@
     "writeFrequency": "Escrituras últimas 24h: {{day}}, últimos 7d: {{week}}",
     "fields": "Campos registrados",
     "noWrites": "Aún no hay escrituras recientes"
+  },
+  "visualStudio": {
+    "navigation": "Personalización de la navegación",
+    "navigationHint": "Reordena u oculta páginas; Configuración siempre permanece visible. Personaliza el contenido del panel desde la página de personalización del inicio.",
+    "moveUp": "Mover {{name}} hacia arriba",
+    "moveDown": "Mover {{name}} hacia abajo",
+    "resetNavigation": "Restablecer navegación",
+    "title": "Estilo visual",
+    "description": "Elige un estilo de visualización y personaliza sus colores. Los cambios se comparten con las ventanas de widgets abiertas.",
+    "mode": "Estilo de visualización",
+    "modes": {
+      "classic": "Clásico",
+      "flow": "Color fluido",
+      "gradient": "Degradado",
+      "custom": "Colores personalizados"
+    },
+    "startColor": "Color inicial",
+    "endColor": "Color final",
+    "reset": "Restablecer apariencia",
+    "syncFailed": "No se pudo sincronizar la apariencia con las demás ventanas.",
+    "colors": {
+      "appBg": "Fondo",
+      "surface": "Superficie",
+      "surfaceLight": "Superficie clara",
+      "surfaceCard": "Tarjetas",
+      "surfaceHover": "Al pasar el cursor",
+      "surfaceBorder": "Borde",
+      "textPrimary": "Texto principal",
+      "textSecondary": "Texto secundario",
+      "textMuted": "Texto atenuado",
+      "accentBlue": "Acento azul",
+      "accentPurple": "Acento morado",
+      "accentTeal": "Acento verde azulado",
+      "accentGreen": "Acento verde",
+      "accentRed": "Acento rojo",
+      "accentOrange": "Acento naranja"
+    }
   },
   "extensionBridge": {
     "title": "API local / Puente de extensiones",

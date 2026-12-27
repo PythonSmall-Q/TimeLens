@@ -137,6 +137,8 @@
     "delete": "할 일 삭제"
   },
   "timer": {
+    "invalidDuration": "1에서 999 사이의 정수 분을 입력하세요.",
+    "countdownComplete": "시간이 다 되었습니다!",
     "title": "타이머",
     "pomodoro": "뽀모도로",
     "countdown": "카운트다운",
@@ -163,6 +165,8 @@
     "manualReason": "집중 코치"
   },
   "quickCapture": {
+    "saveFailed": "저장할 수 없습니다. 다시 시도해 주세요.",
+    "syncFailed": "저장되었지만 다른 창에 알리지 못했습니다.",
     "title": "빠른 캡처",
     "todo": "할 일",
     "note": "메모",

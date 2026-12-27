@@ -137,6 +137,8 @@
     "delete": "Delete todo"
   },
   "timer": {
+    "invalidDuration": "Introduce un número entero de minutos del 1 al 999.",
+    "countdownComplete": "¡Se acabó el tiempo!",
     "title": "Timer",
     "pomodoro": "Pomodoro",
     "countdown": "Countdown",
@@ -250,6 +252,8 @@
     "manualReason": "Focus coach"
   },
   "quickCapture": {
+    "saveFailed": "No se pudo guardar. Inténtalo de nuevo.",
+    "syncFailed": "Se guardó, pero no se pudo notificar a las demás ventanas.",
     "title": "Quick Capture",
     "todo": "Todo",
     "note": "Note",

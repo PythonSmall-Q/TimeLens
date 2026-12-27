@@ -74,7 +74,7 @@ pub struct WidgetQueryRequest {
 /// Permission required for each query namespace.
 fn namespace_permission(namespace: &str) -> Option<&'static str> {
     match namespace {
-        "metrics" | "sessions" | "categories" | "projects" | "tags" | "goals" | "rules" | "focus"
+        "metrics" | "sessions" | "session-count" | "categories" | "projects" | "tags" | "goals" | "rules" | "focus"
             => Some("screen-time:read"),
         "todos" => Some("todo:read"),
         _ => None,
@@ -85,6 +85,7 @@ fn namespace_display(namespace: &str) -> String {
     match namespace {
         "metrics" => "usage metrics".to_string(),
         "sessions" => "focus sessions".to_string(),
+        "session-count" => "focus session count".to_string(),
         "categories" => "app categories".to_string(),
         "projects" => "project usage".to_string(),
         "tags" => "usage tags".to_string(),
@@ -820,6 +821,7 @@ mod tests {
         assert_eq!(namespace_permission("metrics"), Some("screen-time:read"));
         assert_eq!(namespace_permission("goals"), Some("screen-time:read"));
         assert_eq!(namespace_permission("rules"), Some("screen-time:read"));
+        assert_eq!(namespace_permission("session-count"), Some("screen-time:read"));
         assert_eq!(namespace_permission("unknown"), None);
     }
 
@@ -1348,7 +1350,16 @@ mod tests {
         .unwrap();
         drop(conn);
 
-        let namespaces = vec!["metrics", "sessions", "categories", "projects", "tags", "goals", "rules"];
+        let namespaces = vec![
+            "metrics",
+            "sessions",
+            "session-count",
+            "categories",
+            "projects",
+            "tags",
+            "goals",
+            "rules",
+        ];
         for ns in namespaces {
             let result = widget_query_inner(
                 WidgetQueryRequest {

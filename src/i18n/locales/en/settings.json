@@ -92,6 +92,13 @@
     "minuteUnit": "m"
   },
   "startup": {
+    "adminTitle": "Administrator mode",
+    "adminRestart": "Restart as administrator",
+    "adminActive": "Running as administrator",
+    "adminConfirm": "Restart TimeLens as administrator? Windows will request confirmation.",
+    "adminHint": "This restart is optional and requires Windows UAC approval. Future normal and startup launches are unchanged.",
+    "adminUnavailable": "Administrator restart is unavailable for Microsoft Store installations.",
+    "adminStatusFailed": "Could not determine administrator mode.",
     "title": "Startup",
     "launchAtStartup": "Launch at startup",
     "silentStartup": "Silent startup (start to tray)",
@@ -291,6 +298,43 @@
     "writeFrequency": "Writes in last 24h: {{day}}, last 7d: {{week}}",
     "fields": "Tracked fields",
     "noWrites": "No recent writes yet"
+  },
+  "visualStudio": {
+    "navigation": "Navigation customization",
+    "navigationHint": "Reorder or hide pages; Settings always remains visible. Customize dashboard content on the home customization page.",
+    "moveUp": "Move {{name}} up",
+    "moveDown": "Move {{name}} down",
+    "resetNavigation": "Reset navigation",
+    "title": "Visual Studio",
+    "description": "Choose a rendering style and customize its colors. Changes are shared with open widget windows.",
+    "mode": "Rendering style",
+    "modes": {
+      "classic": "Classic",
+      "flow": "Flowing color",
+      "gradient": "Gradient",
+      "custom": "Custom colors"
+    },
+    "startColor": "Start color",
+    "endColor": "End color",
+    "reset": "Reset appearance",
+    "syncFailed": "Could not synchronize the appearance with other windows.",
+    "colors": {
+      "appBg": "Background",
+      "surface": "Surface",
+      "surfaceLight": "Light surface",
+      "surfaceCard": "Cards",
+      "surfaceHover": "Hover",
+      "surfaceBorder": "Border",
+      "textPrimary": "Primary text",
+      "textSecondary": "Secondary text",
+      "textMuted": "Muted text",
+      "accentBlue": "Blue accent",
+      "accentPurple": "Purple accent",
+      "accentTeal": "Teal accent",
+      "accentGreen": "Green accent",
+      "accentRed": "Red accent",
+      "accentOrange": "Orange accent"
+    }
   },
   "extensionBridge": {
     "title": "Local API / Extension Bridge",

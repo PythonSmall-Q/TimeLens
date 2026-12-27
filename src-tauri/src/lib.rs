@@ -529,6 +529,12 @@ fn cleanup_database_encryption(target_db_path: &Path, data_dir: &Path) {
 }
 
 pub fn run() {
+    #[cfg(target_os = "windows")]
+    let startup_diagnostic = relaunch_parent_pid(std::env::args())
+        .and_then(|parent_pid| wait_for_process_exit(parent_pid).err());
+    #[cfg(not(target_os = "windows"))]
+    let startup_diagnostic: Option<String> = None;
+
     // When Windows launches us via autostart from a console process (for
     // example, if the executable is a debug/console-subsystem build), detach
     // from the inherited console so no terminal window is shown to the user.
@@ -539,6 +545,7 @@ pub fn run() {
             unsafe {
                 let _ = windows::Win32::System::Console::FreeConsole();
             }
+
         }
     }
 
@@ -553,13 +560,24 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
-        .setup(|app| {
+        .setup(move |app| {
             // Initialize file logger as early as possible in setup.
-            if let Ok(log_dir) = app.path().app_log_dir() {
+            let logger_initialized = if let Ok(log_dir) = app.path().app_log_dir() {
                 if let Err(e) = init_file_logger(&log_dir) {
                     eprintln!("TimeLens logger initialization failed: {}", e);
+                    false
                 } else {
                     log::info!("Logger initialized at {}", log_dir.join("timelens.log").display());
+                    true
+                }
+            } else {
+                false
+            };
+            if let Some(diagnostic) = startup_diagnostic.as_deref() {
+                if logger_initialized {
+                    log::warn!("{}", diagnostic);
+                } else {
+                    eprintln!("{}", diagnostic);
                 }
             }
 
@@ -637,7 +655,13 @@ pub fn run() {
             // Sync OS-level autostart with the stored user preference. Re-installing the
             // app often clears the registry/launch-agent entry, so re-apply it here.
             {
-                let conn = db_state.lock().unwrap();
+                let conn = match db_state.lock() {
+                    Ok(conn) => conn,
+                    Err(poisoned) => {
+                        log::warn!("Database state mutex was poisoned while reading startup settings");
+                        poisoned.into_inner()
+                    }
+                };
                 match crate::db::get_bool_setting(&conn, "launch_at_startup", false) {
                     Ok(true) => {
                         if let Err(e) = app.autolaunch().enable() {
@@ -668,7 +692,13 @@ pub fn run() {
 
             // Initialize extension bridge key on first run
             {
-                let conn = db_state.lock().unwrap();
+                let conn = match db_state.lock() {
+                    Ok(conn) => conn,
+                    Err(poisoned) => {
+                        log::warn!("Database state mutex was poisoned while initializing the extension bridge key");
+                        poisoned.into_inner()
+                    }
+                };
                 if let Ok(None) = db::get_setting(&conn, "extension_bridge_key") {
                     let new_key = uuid::Uuid::new_v4().to_string();
                     let now = chrono::Local::now().to_rfc3339();
@@ -680,7 +710,13 @@ pub fn run() {
 
             // Restore widget windows that were open last session (if setting enabled)
             {
-                let conn = db_state.lock().unwrap();
+                let conn = match db_state.lock() {
+                    Ok(conn) => conn,
+                    Err(poisoned) => {
+                        log::warn!("Database state mutex was poisoned while restoring widgets");
+                        poisoned.into_inner()
+                    }
+                };
                 let auto_open = crate::db::get_bool_setting(&conn, "auto_open_widgets", true)
                     .unwrap_or(true);
                 if auto_open {
@@ -707,7 +743,13 @@ pub fn run() {
             let is_autostart = std::env::args().any(|a| a == "--autostart");
             if is_autostart {
                 let db_state = app.state::<DbState>();
-                let conn = db_state.lock().unwrap();
+                let conn = match db_state.lock() {
+                    Ok(conn) => conn,
+                    Err(poisoned) => {
+                        log::warn!("Database state mutex was poisoned while reading silent startup settings");
+                        poisoned.into_inner()
+                    }
+                };
                 let silent_startup = crate::db::get_bool_setting(&conn, "silent_startup", true)
                     .unwrap_or(true);
                 drop(conn);
@@ -720,7 +762,13 @@ pub fn run() {
 
             // ── Monitor ───────────────────────────────────────
             let monitoring_active = {
-                let conn = db_state.lock().unwrap();
+                let conn = match db_state.lock() {
+                    Ok(conn) => conn,
+                    Err(poisoned) => {
+                        log::warn!("Database state mutex was poisoned while reading monitoring settings");
+                        poisoned.into_inner()
+                    }
+                };
                 db::get_bool_setting(&conn, "tracking_monitoring_active", true).unwrap_or(true)
             };
             let monitor_status: SharedMonitorStatus = Arc::new(Mutex::new(MonitorStatus {
@@ -736,7 +784,7 @@ pub fn run() {
 
             let db_for_monitor: DbState = {
                 let conn = open_db_with_retry(&target_db_path, 10, Duration::from_millis(100))
-                    .expect("Second db connection for monitor");
+                    .map_err(|e| format!("Failed to open monitor SQLite database: {}", e))?;
                 Arc::new(Mutex::new(conn))
             };
 
@@ -752,7 +800,7 @@ pub fn run() {
             {
                 let api_db: DbState = {
                     let conn = open_db_with_retry(&target_db_path, 10, Duration::from_millis(100))
-                        .expect("Third db connection for API server");
+                        .map_err(|e| format!("Failed to open API SQLite database: {}", e))?;
                     Arc::new(Mutex::new(conn))
                 };
                 let api_token = uuid::Uuid::new_v4().to_string();
@@ -767,7 +815,7 @@ pub fn run() {
             {
                 let notif_db: DbState = {
                     let conn = open_db_with_retry(&target_db_path, 10, Duration::from_millis(100))
-                        .expect("Fourth db connection for domain limit notifier");
+                        .map_err(|e| format!("Failed to open domain-limit SQLite database: {}", e))?;
                     Arc::new(Mutex::new(conn))
                 };
                 let app_handle_notif = app.handle().clone();
@@ -856,7 +904,7 @@ pub fn run() {
             {
                 let archive_db: DbState = {
                     let conn = open_db_with_retry(&target_db_path, 10, Duration::from_millis(100))
-                        .expect("Fifth db connection for archive scheduler");
+                        .map_err(|e| format!("Failed to open archive SQLite database: {}", e))?;
                     Arc::new(Mutex::new(conn))
                 };
                 tauri::async_runtime::spawn(async move {
@@ -943,7 +991,7 @@ pub fn run() {
             {
                 let derived_db: DbState = {
                     let conn = open_db_with_retry(&target_db_path, 10, Duration::from_millis(100))
-                        .expect("Sixth db connection for derived metrics scheduler");
+                        .map_err(|e| format!("Failed to open derived-metrics SQLite database: {}", e))?;
                     Arc::new(Mutex::new(conn))
                 };
                 tauri::async_runtime::spawn(async move {
@@ -961,7 +1009,7 @@ pub fn run() {
             {
                 let risk_db: DbState = {
                     let conn = open_db_with_retry(&target_db_path, 10, Duration::from_millis(100))
-                        .expect("Seventh db connection for goal risk notifier");
+                        .map_err(|e| format!("Failed to open goal-risk SQLite database: {}", e))?;
                     Arc::new(Mutex::new(conn))
                 };
                 let app_handle_risk = app.handle().clone();
@@ -1003,7 +1051,7 @@ pub fn run() {
             {
                 let focus_db: DbState = {
                     let conn = open_db_with_retry(&target_db_path, 10, Duration::from_millis(100))
-                        .expect("Eighth db connection for focus rule evaluator");
+                        .map_err(|e| format!("Failed to open focus-rule SQLite database: {}", e))?;
                     Arc::new(Mutex::new(conn))
                 };
                 let focus_status = monitor_status.clone();
@@ -1012,8 +1060,13 @@ pub fn run() {
                     loop {
                         tokio::time::sleep(std::time::Duration::from_secs(60)).await;
                         let status = {
-                            let guard = focus_status.lock().unwrap();
-                            guard.clone()
+                            match focus_status.lock() {
+                                Ok(guard) => guard.clone(),
+                                Err(poisoned) => {
+                                    log::warn!("Monitor status mutex was poisoned during focus-rule evaluation");
+                                    poisoned.into_inner().clone()
+                                }
+                            }
                         };
                         if !status.active {
                             continue;
@@ -1071,7 +1124,13 @@ pub fn run() {
             // ── System tray ───────────────────────────────────
             let tray_icon_style = {
                 let db_state = app.state::<DbState>();
-                let conn = db_state.lock().unwrap();
+                let conn = match db_state.lock() {
+                    Ok(conn) => conn,
+                    Err(poisoned) => {
+                        log::warn!("Database state mutex was poisoned while reading tray icon settings");
+                        poisoned.into_inner()
+                    }
+                };
                 crate::db::get_setting(&conn, "tray_icon_style")
                     .unwrap_or(None)
                     .unwrap_or_else(|| "auto".to_string())
@@ -1095,7 +1154,13 @@ pub fn run() {
                     let app = window.app_handle();
                     let style = {
                         let db_state = app.state::<DbState>();
-                        let conn = db_state.lock().unwrap();
+                        let conn = match db_state.lock() {
+                            Ok(conn) => conn,
+                            Err(poisoned) => {
+                                log::warn!("Database state mutex was poisoned while reading theme tray settings");
+                                poisoned.into_inner()
+                            }
+                        };
                         crate::db::get_setting(&conn, "tray_icon_style")
                             .ok()
                             .flatten()
@@ -1195,6 +1260,8 @@ pub fn run() {
             commands::get_local_api_base_url,
             commands::get_install_channel_info,
             commands::relaunch_app,
+            commands::get_launch_privilege,
+            commands::relaunch_as_administrator,
             commands::set_launch_at_startup,
             commands::get_tray_icon_style,
             commands::set_tray_icon_style,
@@ -1287,8 +1354,15 @@ pub fn run() {
             commands::recover_widget,
             commands::reset_widget_permissions_and_state,
         ])
-        .build(tauri::generate_context!())
-        .expect("error while building TimeLens");
+        .build(tauri::generate_context!());
+
+    let app = match app {
+        Ok(app) => app,
+        Err(error) => {
+            eprintln!("Failed to start TimeLens: {}", error);
+            std::process::exit(1);
+        }
+    };
 
     app.run(|app_handle, event| {
         if let tauri::RunEvent::Exit = event {
@@ -1305,6 +1379,54 @@ pub fn run() {
             }
         }
     });
+}
+
+#[cfg(target_os = "windows")]
+fn relaunch_parent_pid(args: impl Iterator<Item = String>) -> Option<u32> {
+    let mut args = args.skip(1);
+    while let Some(argument) = args.next() {
+        if argument == "--wait-for-parent" {
+            return args.next().and_then(|pid| pid.parse().ok()).filter(|pid| *pid != 0);
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn wait_for_process_exit(pid: u32) -> Result<(), String> {
+    use windows::Win32::Foundation::{CloseHandle, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT};
+    use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
+
+    if let Ok(process) = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) } {
+        let started_waiting = std::time::Instant::now();
+        let wait_result = unsafe {
+            let wait_result = WaitForSingleObject(process, 30_000);
+            let _ = CloseHandle(process);
+            wait_result
+        };
+        match wait_result {
+            WAIT_OBJECT_0 => Ok(()),
+            WAIT_TIMEOUT => Err(format!(
+                "Timed out waiting for parent process {} to exit; continuing startup with database retry handling",
+                pid
+            )),
+            WAIT_FAILED => Err(format!(
+                "Failed while waiting for parent process {} to exit (elapsed {:?}); continuing startup with database retry handling",
+                pid,
+                started_waiting.elapsed()
+            )),
+            other => Err(format!(
+                "Unexpected wait status {:?} while waiting for parent process {}; continuing startup with database retry handling",
+                other,
+                pid
+            )),
+        }
+    } else {
+        Err(format!(
+            "Could not open parent process {} during elevated restart; continuing startup with database retry handling",
+            pid
+        ))
+    }
 }
 
 // ── Tray setup ────────────────────────────────────────────────
@@ -1350,9 +1472,13 @@ fn setup_tray(
     let menu = Menu::with_items(app, &[&show, &clock, &todo, &timer, &pause, &quit])?;
 
     let effective_style = resolve_tray_icon_style(&app.handle().clone(), tray_icon_style);
-    let tray_icon = load_tray_icon(effective_style)
-        .ok()
-        .unwrap_or_else(|| app.default_window_icon().unwrap().clone());
+    let tray_icon = match load_tray_icon(effective_style).or_else(|_| load_tray_icon("color")) {
+        Ok(icon) => icon,
+        Err(error) => {
+            log::error!("Failed to load tray icon: {}", error);
+            return Ok(());
+        }
+    };
 
     TrayIconBuilder::with_id("main")
         .icon(tray_icon)

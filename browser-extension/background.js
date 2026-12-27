@@ -13,6 +13,7 @@
 
 import { getLocale, t } from "./i18n.js";
 import { discoverApiBaseUrl, clearApiBaseUrlCache, resetManualPortFailureTracking } from "./api.js";
+import { createSessionQueue } from "./sessionQueue.js";
 
 function log(...args) {
   console.log("[TimeLens BG]", ...args);
@@ -38,7 +39,12 @@ const STORAGE_KEYS = {
 
 const MAX_RECENT_SESSIONS   = 100;
 const MAX_PENDING_SESSIONS  = 200;
+const sessionQueue = createSessionQueue(chrome.storage.local, STORAGE_KEYS, {
+  recent: MAX_RECENT_SESSIONS,
+  pending: MAX_PENDING_SESSIONS,
+}, () => crypto.randomUUID());
 let authRequiredCache = { value: false, expiresAt: 0 };
+let startupRecovery = Promise.resolve(true);
 
 // Consider the user idle after 60 s without mouse/keyboard input.
 const IDLE_THRESHOLD_SECONDS = 60;
@@ -47,7 +53,10 @@ chrome.runtime.onInstalled.addListener((details) => {
   log("Extension installed/updated:", details.reason);
   chrome.alarms.create("timelens-api-heartbeat", { periodInMinutes: 1 });
   safeConfigureIdleDetection();
-  initState();
+  startupRecovery = initState().then(() => true).catch((error) => {
+    logError("Initial state failed:", error);
+    return false;
+  });
   clearApiBaseUrlCache();
   resetManualPortFailureTracking();
   pingApiStatus();
@@ -57,7 +66,10 @@ chrome.runtime.onStartup.addListener(() => {
   log("Browser startup");
   chrome.alarms.create("timelens-api-heartbeat", { periodInMinutes: 1 });
   safeConfigureIdleDetection();
-  initState();
+  startupRecovery = restoreAfterBrowserStartup().then(() => true).catch((error) => {
+    logError("Startup recovery failed:", error);
+    return false;
+  });
   clearApiBaseUrlCache();
   resetManualPortFailureTracking();
   flushPendingSessions();
@@ -77,19 +89,35 @@ function safeConfigureIdleDetection() {
 }
 
 async function initState() {
-  // Reset focus/active flags to safe defaults.
+  const [windows, idleState] = await Promise.all([
+    chrome.windows.getAll(),
+    typeof chrome.idle?.queryState === "function"
+      ? chrome.idle.queryState(IDLE_THRESHOLD_SECONDS)
+      : Promise.resolve("active"),
+  ]);
   await chrome.storage.local.set({
-    [STORAGE_KEYS.windowFocused]: true,
-    [STORAGE_KEYS.userActive]:    true,
+    [STORAGE_KEYS.windowFocused]: windows.some((window) => window.focused),
+    [STORAGE_KEYS.userActive]: idleState === "active",
   });
   log("State initialized");
-  refreshActiveTabSession();
+  await refreshActiveTabSession();
+}
+
+async function restoreAfterBrowserStartup() {
+  const { [STORAGE_KEYS.activeSession]: current } = await chrome.storage.local.get(STORAGE_KEYS.activeSession);
+  if (current) {
+    const observedAt = Number.isFinite(current.lastObservedAt) ? current.lastObservedAt : current.startedAt;
+    await closeSession(current, Math.min(Date.now(), Math.max(current.startedAt, observedAt)));
+  }
+  await initState();
 }
 
 // ── Alarms ────────────────────────────────────────────────────
 chrome.alarms.onAlarm.addListener((alarm) => {
   log("Alarm fired:", alarm.name);
   if (alarm.name === "timelens-api-heartbeat") {
+    void startupRecovery.then((ready) => ready && sessionQueue.checkpoint(Date.now()))
+      .catch((error) => logError("Session checkpoint failed:", error));
     pingApiStatus();
     flushPendingSessions();
   }
@@ -98,6 +126,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 // ── Idle detection ────────────────────────────────────────────
 if (chrome.idle && chrome.idle.onStateChanged) {
   chrome.idle.onStateChanged.addListener(async (newState) => {
+    if (!await startupRecovery) return;
     log("Idle state changed:", newState);
     const isActive = newState === "active";
     await chrome.storage.local.set({ [STORAGE_KEYS.userActive]: isActive });
@@ -115,6 +144,7 @@ if (chrome.idle && chrome.idle.onStateChanged) {
 
 // ── Window focus ──────────────────────────────────────────────
 chrome.windows.onFocusChanged.addListener(async (windowId) => {
+  if (!await startupRecovery) return;
   const focused = windowId !== chrome.windows.WINDOW_ID_NONE;
   log("Window focus changed, focused:", focused, "windowId:", windowId);
   await chrome.storage.local.set({ [STORAGE_KEYS.windowFocused]: focused });
@@ -131,6 +161,7 @@ chrome.windows.onFocusChanged.addListener(async (windowId) => {
 
 // ── Tab events ────────────────────────────────────────────────
 chrome.tabs.onActivated.addListener(async () => {
+  if (!await startupRecovery) return;
   log("Tab activated");
   if (await isTrackingAllowed()) {
     await refreshActiveTabSession();
@@ -139,16 +170,18 @@ chrome.tabs.onActivated.addListener(async () => {
   }
 });
 
-chrome.tabs.onUpdated.addListener(async (_tabId, changeInfo, tab) => {
+chrome.tabs.onUpdated.addListener(async (tabId, changeInfo) => {
+  if (!await startupRecovery) return;
   if (changeInfo.status === "complete" || changeInfo.url) {
-    log("Tab updated:", { tabId: _tabId, status: changeInfo.status, url: changeInfo.url, title: tab?.title });
+    log("Tab updated:", { tabId, status: changeInfo.status });
     if (await isTrackingAllowed()) {
-      await refreshActiveTabSession(tab);
+      await refreshActiveTabSession();
     }
   }
 });
 
 chrome.tabs.onRemoved.addListener(async (tabId) => {
+  if (!await startupRecovery) return;
   log("Tab removed:", tabId);
   const { [STORAGE_KEYS.activeSession]: current } = await chrome.storage.local.get(STORAGE_KEYS.activeSession);
   if (current && current.tabId === tabId) {
@@ -157,19 +190,9 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 });
 
 chrome.windows.onRemoved.addListener(async () => {
+  if (!await startupRecovery) return;
   log("Window removed");
-  await pauseTracking();
-});
-
-chrome.runtime.onSuspend.addListener(() => {
-  log("Extension suspending");
-  // Fire-and-forget best-effort finalization before service worker unload.
-  void (async () => {
-    const { [STORAGE_KEYS.activeSession]: current } = await chrome.storage.local.get(STORAGE_KEYS.activeSession);
-    if (current) {
-      await closeSession(current, Date.now());
-    }
-  })();
+  await refreshActiveTabSession();
 });
 
 // ── Core session logic ────────────────────────────────────────
@@ -194,9 +217,9 @@ async function pauseTracking() {
   }
 }
 
-async function refreshActiveTabSession(tabFromEvent) {
+async function refreshActiveTabSession() {
   const allowed = await isTrackingAllowed();
-  const tab  = tabFromEvent ?? await getActiveTab();
+  const tab = await getActiveTab();
   const next = normalizeTab(tab);
 
   const { [STORAGE_KEYS.activeSession]: current } = await chrome.storage.local.get(STORAGE_KEYS.activeSession);
@@ -204,24 +227,31 @@ async function refreshActiveTabSession(tabFromEvent) {
   log("refreshActiveTabSession:", { allowed, nextUrl: next?.url, currentUrl: current?.url });
 
   // Close stale session if the tab/URL changed.
-  if (current && (!next || current.url !== next.url || current.tabId !== next.tabId)) {
+  if (current && (!allowed || !next || current.url !== next.url || current.tabId !== next.tabId)) {
     log("Closing stale session:", current.url);
     await closeSession(current, Date.now());
   }
 
   if (!allowed || !next) {
-    await chrome.storage.local.set({ [STORAGE_KEYS.activeSession]: null });
     return;
   }
 
   // Only open a new session if there isn't one already for this tab/URL.
   const { [STORAGE_KEYS.activeSession]: afterClose } = await chrome.storage.local.get(STORAGE_KEYS.activeSession);
   if (!afterClose) {
-    const newSession = { ...next, startedAt: Date.now() };
+    const startedAt = Date.now();
+    const newSession = {
+      ...next,
+      sessionId: crypto.randomUUID(),
+      startedAt,
+      lastObservedAt: startedAt,
+    };
     log("Starting new session:", newSession.url);
     await chrome.storage.local.set({
       [STORAGE_KEYS.activeSession]: newSession,
     });
+  } else {
+    await sessionQueue.checkpoint(Date.now());
   }
 }
 
@@ -232,7 +262,7 @@ async function closeSession(session, endedAt) {
   // Discard sessions shorter than 2 s to ignore rapid tab switches.
   if (durationMs < 2000) {
     log("Session too short, discarding");
-    await chrome.storage.local.set({ [STORAGE_KEYS.activeSession]: null });
+    await sessionQueue.discard(session);
     return;
   }
 
@@ -244,22 +274,9 @@ async function closeSession(session, endedAt) {
     locale: getLocale(),
   };
 
-  const {
-    [STORAGE_KEYS.recentSessions]:  existing = [],
-    [STORAGE_KEYS.pendingSessions]: pending  = [],
-  } = await chrome.storage.local.get([STORAGE_KEYS.recentSessions, STORAGE_KEYS.pendingSessions]);
-
-  const recentSessions  = [record, ...existing].slice(0, MAX_RECENT_SESSIONS);
-  const pendingSessions = [record, ...pending ].slice(0, MAX_PENDING_SESSIONS);
-
-  await chrome.storage.local.set({
-    [STORAGE_KEYS.activeSession]:   null,
-    [STORAGE_KEYS.recentSessions]:  recentSessions,
-    [STORAGE_KEYS.pendingSessions]: pendingSessions,
-  });
-
-  log("Session queued for sync. Pending count:", pendingSessions.length);
-  await flushPendingSessions();
+  if (!await sessionQueue.enqueue(record)) return;
+  log("Session queued for sync");
+  void flushPendingSessions().catch((error) => logError("Session queue flush failed:", error));
 }
 
 // ── Helpers ───────────────────────────────────────────────────
@@ -341,24 +358,7 @@ async function detectBrowserName() {
 }
 
 async function flushPendingSessions() {
-  const { [STORAGE_KEYS.pendingSessions]: pending = [] } = await chrome.storage.local.get(STORAGE_KEYS.pendingSessions);
-  log("flushPendingSessions:", pending.length, "pending");
-  if (!pending.length) {
-    return;
-  }
-
-  const remaining = [];
-  for (const session of pending) {
-    const ok = await syncSessionToDesktop(session);
-    if (!ok) {
-      remaining.push(session);
-    }
-  }
-
-  await chrome.storage.local.set({
-    [STORAGE_KEYS.pendingSessions]: remaining,
-  });
-  log("flushPendingSessions complete, remaining:", remaining.length);
+  await sessionQueue.flush(syncSessionToDesktop);
 }
 
 async function syncSessionToDesktop(session) {
@@ -366,6 +366,7 @@ async function syncSessionToDesktop(session) {
     log("syncSessionToDesktop:", session.url, "duration:", session.durationMs);
     const bridgeKey = await getBridgeKey();
     const body = JSON.stringify({
+      session_id: session.sessionId,
       browser_name: session.browserName,
       tab_url: session.url,
       host: session.host || "",

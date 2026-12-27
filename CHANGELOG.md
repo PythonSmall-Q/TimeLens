@@ -4,6 +4,48 @@ All notable changes to TimeLens are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ---
 
+## [2.3.2] - 2026-12-26
+
+### Added
+
+- **Visual Studio** — choose classic, flowing-color, gradient, or custom-color rendering; configure gradient colors and individual surface, text, and accent colors.
+- **Navigation customization** — reorder or hide navigation entries while keeping Settings available.
+- **Optional administrator restart** — Windows users with a direct installation can choose to restart once with administrator privileges after approving the Windows UAC prompt; normal startup is unchanged.
+- **Widget focus count** — the Widget Gateway provides an aggregate session-count query for the Focus Streak widget.
+
+### Changed
+
+- **Application shell** — refreshed the main window with a page header and search shortcut while preserving existing pages and dashboard customization.
+- **Dependency security** — updated application, browser-extension, and VS Code extension dependencies and added a browser-extension lockfile.
+- **Development and releases** — require Node.js 22.19 or newer, add a Windows Rust CI check, and package browser and VS Code extensions as tagged-release artifacts.
+- **macOS icon** — regenerated the application icon with the required sizes.
+- **Browser session data** — the browser extension sends session URLs, including any search terms in them, to the local desktop app.
+
+### Fixed
+
+- **Visual preferences** — synchronize visual style and custom colors to open widget windows, and honor reduced-motion settings for flowing backgrounds.
+- **Application startup** — restrict the administrator parent-process wait to Windows and improve startup error handling, including macOS startup paths.
+- **Timer widget** — validate countdown durations, isolate presets by widget, and cancel pending phase changes when resetting.
+- **Experience widgets** — display the active skin palette and count only completed focus sessions.
+- **Chrome extension packaging** — build the ZIP on platforms without PowerShell.
+- **Widget interactions** — preserve note drafts when switching notes, honor the clock's seconds setting in analog mode, refresh focus session status, and reset habits at local midnight.
+- **Todo widgets** — notify other open todo windows when tasks change.
+- **Quick capture notes** — deliver saved captures to note widgets after they reopen, preserve concurrent edits and captures, recover older captures, and report save or synchronization failures.
+- **AI streaming** — preserve responses split across network chunks and report malformed stream events.
+- **Browser connection recovery** — retry failed manual API ports after the cooldown and invalidate cached connection settings across extension contexts.
+- **Firefox extension compatibility** — add a background-script fallback and narrow local host permissions; Firefox 142 or newer is required.
+- **Browser popup** — show the offline state instead of failing when the desktop API is unreachable, and render session data as text.
+- **Browser session queue** — preserve newly captured sessions during synchronization, use stable IDs to avoid duplicate records on retries and after backup restore, and keep tab tracking responsive while syncing.
+- **Browser tab tracking** — ignore background-tab updates when choosing the tracked tab and preserve active sessions when another browser window closes.
+- **Browser worker lifecycle** — keep active sessions across background suspension, recover interrupted sessions using their last saved observation, and respect focus and idle state on startup.
+- **VS Code session sync** — retain updated snapshots during an in-flight send, stop pending synchronization when tracking is disabled, and avoid logging bridge-key fragments.
+
+### Known limitations
+
+- Widget layout presets do not reposition already-open windows, and the Layout Switcher lists presets without applying them.
+- Live browser lifecycle, cross-window widget behavior, and Windows UAC restart still require manual validation. Firefox lint reports a service-worker fallback warning.
+- The browser extension's development dependencies retain known advisories in the web-ext/addons-linter chain.
+
 ## [2.3.1] - 2026-12-26
 
 ### Added

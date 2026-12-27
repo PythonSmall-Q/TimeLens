@@ -71,6 +71,13 @@
     "minuteUnit": "분"
   },
   "startup": {
+    "adminTitle": "관리자 모드",
+    "adminRestart": "관리자 권한으로 다시 시작",
+    "adminActive": "관리자 권한으로 실행 중",
+    "adminConfirm": "관리자 권한으로 TimeLens를 다시 시작할까요? Windows에서 확인을 요청합니다.",
+    "adminHint": "이 다시 시작은 선택 사항이며 Windows UAC 승인이 필요합니다. 이후 일반 실행 및 시작 시 실행에는 변경 사항이 없습니다.",
+    "adminUnavailable": "Microsoft Store 설치에서는 관리자 권한으로 다시 시작할 수 없습니다.",
+    "adminStatusFailed": "관리자 모드를 확인할 수 없습니다.",
     "title": "시작",
     "launchAtStartup": "시작 시 실행",
     "silentStartup": "자동 시작(트레이로 시작)",
@@ -270,6 +277,43 @@
     "writeFrequency": "지난 24시간 쓰기: {{day}}, 지난 7일: {{week}}",
     "fields": "추적 필드",
     "noWrites": "최근 쓰기 없음"
+  },
+  "visualStudio": {
+    "navigation": "탐색 사용자 지정",
+    "navigationHint": "페이지 순서를 변경하거나 숨길 수 있습니다. 설정은 항상 표시됩니다. 대시보드 콘텐츠는 홈 사용자 지정 페이지에서 변경하세요.",
+    "moveUp": "{{name}} 위로 이동",
+    "moveDown": "{{name}} 아래로 이동",
+    "resetNavigation": "탐색 초기화",
+    "title": "비주얼 스타일",
+    "description": "렌더링 스타일을 선택하고 색상을 사용자 지정하세요. 변경 사항은 열려 있는 위젯 창과 공유됩니다.",
+    "mode": "렌더링 스타일",
+    "modes": {
+      "classic": "클래식",
+      "flow": "흐르는 색상",
+      "gradient": "그라데이션",
+      "custom": "사용자 지정 색상"
+    },
+    "startColor": "시작 색상",
+    "endColor": "끝 색상",
+    "reset": "모양 초기화",
+    "syncFailed": "다른 창과 모양을 동기화하지 못했습니다.",
+    "colors": {
+      "appBg": "배경",
+      "surface": "표면",
+      "surfaceLight": "밝은 표면",
+      "surfaceCard": "카드",
+      "surfaceHover": "마우스 오버",
+      "surfaceBorder": "테두리",
+      "textPrimary": "기본 텍스트",
+      "textSecondary": "보조 텍스트",
+      "textMuted": "음소거 텍스트",
+      "accentBlue": "파란색 강조",
+      "accentPurple": "보라색 강조",
+      "accentTeal": "청록색 강조",
+      "accentGreen": "녹색 강조",
+      "accentRed": "빨간색 강조",
+      "accentOrange": "주황색 강조"
+    }
   },
   "extensionBridge": {
     "title": "로컬 API / 확장 프로그램 브리지",

@@ -532,6 +532,12 @@ export const setTrayIconStyle = (style: "auto" | "color" | "black" | "white"): P
 export const getInstallChannelInfo = (): Promise<InstallChannelInfo> =>
   invoke("get_install_channel_info");
 
+export const getLaunchPrivilege = (): Promise<{ supported: boolean; elevated: boolean }> =>
+  invoke("get_launch_privilege");
+
+export const relaunchAsAdministrator = (): Promise<void> =>
+  invoke("relaunch_as_administrator");
+
 export const getBrowserExtensionStatus = (): Promise<BrowserExtensionStatus> =>
   invoke("get_browser_extension_status");
 

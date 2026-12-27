@@ -1560,10 +1560,18 @@ pub fn insert_browser_session(
     conn: &Connection,
     session: &crate::models::BrowserSession,
 ) -> Result<i64> {
-    conn.execute(
-        "INSERT INTO browser_sessions
-         (browser_name, tab_url, host, title, started_at, ended_at, duration_seconds, locale, synced_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+    insert_browser_session_with_client_id(conn, session, None)
+}
+
+pub fn insert_browser_session_with_client_id(
+    conn: &Connection,
+    session: &crate::models::BrowserSession,
+    client_session_id: Option<&str>,
+) -> Result<i64> {
+    let inserted = conn.execute(
+        "INSERT OR IGNORE INTO browser_sessions
+         (browser_name, tab_url, host, title, started_at, ended_at, duration_seconds, locale, synced_at, client_session_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
             session.browser_name,
             session.tab_url,
@@ -1574,9 +1582,100 @@ pub fn insert_browser_session(
             session.duration_seconds,
             session.locale,
             session.synced_at,
+            client_session_id,
         ],
     )?;
-    Ok(conn.last_insert_rowid())
+    if inserted > 0 {
+        return Ok(conn.last_insert_rowid());
+    }
+    if let Some(client_session_id) = client_session_id {
+        return conn.query_row(
+            "SELECT id FROM browser_sessions WHERE client_session_id = ?1",
+            params![client_session_id],
+            |row| row.get(0),
+        );
+    }
+    Err(rusqlite::Error::QueryReturnedNoRows)
+}
+
+pub fn upsert_browser_session_from_backup(
+    conn: &Connection,
+    session: &crate::models::BrowserSession,
+) -> Result<()> {
+    if let Some(client_session_id) = session.client_session_id.as_deref() {
+        let updated = conn.execute(
+            "UPDATE browser_sessions
+             SET browser_name = ?1, tab_url = ?2, host = ?3, title = ?4,
+                 started_at = ?5, ended_at = ?6, duration_seconds = ?7,
+                 locale = ?8, synced_at = ?9
+             WHERE client_session_id = ?10",
+            params![
+                session.browser_name,
+                session.tab_url,
+                session.host,
+                session.title,
+                session.started_at,
+                session.ended_at,
+                session.duration_seconds,
+                session.locale,
+                session.synced_at,
+                client_session_id,
+            ],
+        )?;
+        if updated > 0 {
+            return Ok(());
+        }
+
+        conn.execute(
+            "INSERT INTO browser_sessions
+             (browser_name, tab_url, host, title, started_at, ended_at, duration_seconds, locale, synced_at, client_session_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                session.browser_name,
+                session.tab_url,
+                session.host,
+                session.title,
+                session.started_at,
+                session.ended_at,
+                session.duration_seconds,
+                session.locale,
+                session.synced_at,
+                client_session_id,
+            ],
+        )?;
+        return Ok(());
+    }
+
+    conn.execute(
+        "INSERT INTO browser_sessions
+         (id, browser_name, tab_url, host, title, started_at, ended_at, duration_seconds, locale, synced_at, client_session_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+         ON CONFLICT(id) DO UPDATE SET
+           browser_name = excluded.browser_name,
+           tab_url = excluded.tab_url,
+           host = excluded.host,
+           title = excluded.title,
+           started_at = excluded.started_at,
+           ended_at = excluded.ended_at,
+           duration_seconds = excluded.duration_seconds,
+           locale = excluded.locale,
+           synced_at = excluded.synced_at,
+           client_session_id = COALESCE(excluded.client_session_id, browser_sessions.client_session_id)",
+        params![
+            session.id,
+            session.browser_name,
+            session.tab_url,
+            session.host,
+            session.title,
+            session.started_at,
+            session.ended_at,
+            session.duration_seconds,
+            session.locale,
+            session.synced_at,
+            session.client_session_id,
+        ],
+    )?;
+    Ok(())
 }
 
 pub fn get_recent_browser_sessions(
@@ -1584,7 +1683,7 @@ pub fn get_recent_browser_sessions(
     limit: i64,
 ) -> Result<Vec<crate::models::BrowserSession>> {
     let mut stmt = conn.prepare(
-        "SELECT id, browser_name, tab_url, host, title, started_at, ended_at, duration_seconds, locale, synced_at
+        "SELECT id, browser_name, tab_url, host, title, started_at, ended_at, duration_seconds, locale, synced_at, client_session_id
          FROM browser_sessions
          ORDER BY ended_at DESC, id DESC
          LIMIT ?1",
@@ -1592,6 +1691,7 @@ pub fn get_recent_browser_sessions(
     let rows = stmt.query_map(params![limit], |row| {
         Ok(crate::models::BrowserSession {
             id: row.get(0)?,
+            client_session_id: row.get(10)?,
             browser_name: row.get(1)?,
             tab_url: row.get(2)?,
             host: row.get(3)?,
@@ -1610,6 +1710,14 @@ pub fn count_browser_sessions(conn: &Connection) -> Result<i64> {
     conn.query_row("SELECT COUNT(1) FROM browser_sessions", [], |row| {
         row.get(0)
     })
+}
+
+pub fn count_completed_focus_sessions(conn: &Connection) -> Result<i64> {
+    conn.query_row(
+        "SELECT COUNT(1) FROM focus_sessions WHERE ended_at IS NOT NULL",
+        [],
+        |row| row.get(0),
+    )
 }
 
 pub fn upsert_vscode_session(
@@ -2470,6 +2578,154 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         initialize(&conn).unwrap();
         conn
+    }
+
+    #[test]
+    fn recent_browser_sessions_preserve_client_session_ids() {
+        let conn = test_db();
+        let session = crate::models::BrowserSession {
+            id: None,
+            client_session_id: None,
+            browser_name: "Chrome".to_string(),
+            tab_url: "https://example.com/".to_string(),
+            host: "example.com".to_string(),
+            title: "Example".to_string(),
+            started_at: "2026-12-27T00:00:00".to_string(),
+            ended_at: "2026-12-27T00:01:00".to_string(),
+            duration_seconds: 60,
+            locale: "en".to_string(),
+            synced_at: "2026-12-27T00:01:00".to_string(),
+        };
+        insert_browser_session_with_client_id(&conn, &session, Some("stable-session-id")).unwrap();
+
+        let exported = get_recent_browser_sessions(&conn, 10).unwrap();
+        assert_eq!(exported[0].client_session_id.as_deref(), Some("stable-session-id"));
+        let restored: crate::models::BrowserSession =
+            serde_json::from_str(&serde_json::to_string(&exported[0]).unwrap()).unwrap();
+        assert_eq!(restored.client_session_id.as_deref(), Some("stable-session-id"));
+    }
+
+    #[test]
+    fn browser_session_backup_merge_prioritizes_client_session_id() {
+        let conn = test_db();
+        let make_session =
+            |id, client_session_id: &str, title: &str| crate::models::BrowserSession {
+                id: Some(id),
+                client_session_id: Some(client_session_id.to_string()),
+                browser_name: "Chrome".to_string(),
+                tab_url: "https://example.com/".to_string(),
+                host: "example.com".to_string(),
+                title: title.to_string(),
+                started_at: "2026-12-27T00:00:00".to_string(),
+                ended_at: "2026-12-27T00:01:00".to_string(),
+                duration_seconds: 60,
+                locale: "en".to_string(),
+                synced_at: "2026-12-27T00:01:00".to_string(),
+            };
+        upsert_browser_session_from_backup(&conn, &make_session(11, "session-a", "Original A"))
+            .unwrap();
+        upsert_browser_session_from_backup(&conn, &make_session(12, "session-b", "Original B"))
+            .unwrap();
+        let id_a: i64 = conn
+            .query_row(
+                "SELECT id FROM browser_sessions WHERE client_session_id = 'session-a'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let id_b: i64 = conn
+            .query_row(
+                "SELECT id FROM browser_sessions WHERE client_session_id = 'session-b'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        upsert_browser_session_from_backup(&conn, &make_session(id_a, "session-b", "Restored B"))
+            .unwrap();
+
+        let rows: Vec<(i64, String, String)> = {
+            let mut statement = conn
+                .prepare("SELECT id, client_session_id, title FROM browser_sessions ORDER BY id")
+                .unwrap();
+            statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        };
+        assert_eq!(
+            rows,
+            vec![
+                (id_a, "session-a".to_string(), "Original A".to_string()),
+                (id_b, "session-b".to_string(), "Restored B".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn browser_session_backup_with_new_stable_id_does_not_reuse_numeric_id() {
+        let conn = test_db();
+        upsert_browser_session_from_backup(
+            &conn,
+            &crate::models::BrowserSession {
+                id: Some(11),
+                client_session_id: Some("session-a".to_string()),
+                browser_name: "Chrome".to_string(),
+                tab_url: "https://example.com/a".to_string(),
+                host: "example.com".to_string(),
+                title: "Original A".to_string(),
+                started_at: "2026-12-27T00:00:00".to_string(),
+                ended_at: "2026-12-27T00:01:00".to_string(),
+                duration_seconds: 60,
+                locale: "en".to_string(),
+                synced_at: "2026-12-27T00:01:00".to_string(),
+            },
+        )
+        .unwrap();
+
+        let local_id: i64 = conn
+            .query_row(
+                "SELECT id FROM browser_sessions WHERE client_session_id = 'session-a'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+
+        upsert_browser_session_from_backup(
+            &conn,
+            &crate::models::BrowserSession {
+                id: Some(local_id),
+                client_session_id: Some("session-new".to_string()),
+                browser_name: "Firefox".to_string(),
+                tab_url: "https://example.com/new".to_string(),
+                host: "example.com".to_string(),
+                title: "Restored New".to_string(),
+                started_at: "2026-12-27T01:00:00".to_string(),
+                ended_at: "2026-12-27T01:01:00".to_string(),
+                duration_seconds: 60,
+                locale: "en".to_string(),
+                synced_at: "2026-12-27T01:01:00".to_string(),
+            },
+        )
+        .unwrap();
+
+        let rows: Vec<(i64, String, String)> = {
+            let mut statement = conn
+                .prepare("SELECT id, client_session_id, title FROM browser_sessions ORDER BY id")
+                .unwrap();
+            statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        };
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().any(|(id, stable_id, title)|
+            *id == local_id && stable_id == "session-a" && title == "Original A"
+        ));
+        assert!(rows.iter().any(|(id, stable_id, title)|
+            *id != local_id && stable_id == "session-new" && title == "Restored New"
+        ));
     }
 
     /// Insert an app_usage segment whose activity starts at `first_seen`.

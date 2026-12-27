@@ -10,6 +10,10 @@ function log(...args) {
   console.log("[TimeLens Popup]", ...args);
 }
 
+function logError(...args) {
+  console.error("[TimeLens Popup]", ...args);
+}
+
 const STORAGE_KEYS = {
   activeSession: "timelens.activeSession",
   recentSessions: "timelens.recentSessions",
@@ -159,7 +163,8 @@ async function loadApiStatus() {
     renderStatus({ ok: true, data, checkedAt: Date.now(), pendingCount: pendingSessions.length, lastSyncError });
   } catch (error) {
     logError("loadApiStatus failed:", error);
-    renderStatus(cachedStatus ?? {
+    renderStatus({
+      ...cachedStatus,
       ok: false,
       checkedAt: Date.now(),
       error: String(error),
@@ -223,24 +228,23 @@ function renderStatus(status) {
 function renderTodayUsage(rows) {
   log("renderTodayUsage rows:", rows.length);
   if (!rows.length) {
-    todayList.innerHTML = `<li class="empty">${t("noUsage", {}, locale)}</li>`;
+    todayList.replaceChildren(makeTextElement("li", "empty", t("noUsage", {}, locale)));
     return;
   }
 
   // The desktop API returns tuples: [app_name, exe_path, total_seconds]
-  todayList.innerHTML = rows.map((row) => {
+  todayList.replaceChildren(...rows.map((row) => {
     const appName = Array.isArray(row) ? row[0] : (row.app_name ?? "");
     const exePath = Array.isArray(row) ? row[1] : (row.exe_path ?? "");
     const seconds = Array.isArray(row) ? (row[2] ?? 0) : (row.total_seconds ?? 0);
-    const label = escapeHtml(appName || exePath || t("noData", {}, locale));
-    const value = formatDuration(seconds);
-    return `
-      <li class="metric-item">
-        <span class="metric-name">${label}</span>
-        <span class="metric-value">${value}</span>
-      </li>
-    `;
-  }).join("");
+    const item = document.createElement("li");
+    item.className = "metric-item";
+    item.append(
+      makeTextElement("span", "metric-name", appName || exePath || t("noData", {}, locale)),
+      makeTextElement("span", "metric-value", formatDuration(seconds)),
+    );
+    return item;
+  }));
 }
 
 function renderActiveSession(session) {
@@ -252,14 +256,13 @@ function renderActiveSession(session) {
 function renderRecentSessions(sessions) {
   log("renderRecentSessions count:", sessions.length);
   if (!sessions.length) {
-    recentList.innerHTML = `<li class="empty">${t("noSessions", {}, locale)}</li>`;
+    recentList.replaceChildren(makeTextElement("li", "empty", t("noSessions", {}, locale)));
     return;
   }
 
-  recentList.innerHTML = sessions.map((session) => {
-    const title = escapeHtml(session.title || session.host || session.url || t("untitledTab", {}, locale));
-    const host = escapeHtml(session.host || t("unknownSite", {}, locale));
-    const path = session.path ? escapeHtml(session.path) : "";
+  recentList.replaceChildren(...sessions.map((session) => {
+    const title = session.title || session.host || session.url || t("untitledTab", {}, locale);
+    const host = session.host || t("unknownSite", {}, locale);
     const flags = [
       session.incognito ? "incognito" : "",
       session.pinned ? "pinned" : "",
@@ -267,15 +270,16 @@ function renderRecentSessions(sessions) {
     ].filter(Boolean).join(" · ");
     const duration = formatDuration(Math.round((session.durationMs || 0) / 1000));
     const endedAt = session.endedAt ? new Date(session.endedAt).toLocaleTimeString() : "active";
-    return `
-      <li class="session-item">
-        <span class="session-title">${title}</span>
-        <span class="session-host">${host}</span>
-        <span class="session-meta">${duration} · ${endedAt}${flags ? ` · ${escapeHtml(flags)}` : ""}</span>
-        ${path ? `<span class="session-meta">${path}</span>` : ""}
-      </li>
-    `;
-  }).join("");
+    const item = document.createElement("li");
+    item.className = "session-item";
+    item.append(
+      makeTextElement("span", "session-title", title),
+      makeTextElement("span", "session-host", host),
+      makeTextElement("span", "session-meta", `${duration} · ${endedAt}${flags ? ` · ${flags}` : ""}`),
+    );
+    if (session.path) item.append(makeTextElement("span", "session-meta", session.path));
+    return item;
+  }));
 }
 
 function applyStaticTranslations() {
@@ -295,11 +299,9 @@ function formatDuration(totalSeconds) {
   return `${Math.max(0, totalSeconds)}s`;
 }
 
-function escapeHtml(value) {
-  return String(value)
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
+function makeTextElement(tag, className, value) {
+  const element = document.createElement(tag);
+  element.className = className;
+  element.textContent = String(value);
+  return element;
 }

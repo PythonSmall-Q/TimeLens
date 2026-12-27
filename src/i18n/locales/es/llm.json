@@ -1,4 +1,5 @@
 {
+  "invalidStream": "La respuesta en streaming no es válida.",
   "navTitle": "AI Insights",
   "pageTitle": "AI Insights",
   "pageSubtitle": "Ask AI to analyze your screen time and productivity habits.",

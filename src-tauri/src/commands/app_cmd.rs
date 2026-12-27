@@ -105,6 +105,71 @@ pub fn relaunch_app(app: AppHandle) {
     app.restart();
 }
 
+#[derive(serde::Serialize)]
+pub struct LaunchPrivilege {
+    pub supported: bool,
+    pub elevated: bool,
+}
+
+#[tauri::command]
+pub fn get_launch_privilege() -> LaunchPrivilege {
+    #[cfg(target_os = "windows")]
+    {
+        return LaunchPrivilege {
+            supported: !is_microsoft_store_install(),
+            elevated: unsafe { windows::Win32::UI::Shell::IsUserAnAdmin().as_bool() },
+        };
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    LaunchPrivilege { supported: false, elevated: false }
+}
+
+#[tauri::command]
+pub fn relaunch_as_administrator(app: AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Administrator restart is available only from the main window".into());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::PCWSTR;
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        if is_microsoft_store_install() {
+            return Err("Administrator restart is unavailable for Microsoft Store installations".into());
+        }
+        let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+        let path: Vec<u16> = exe.as_os_str().encode_wide().chain(Some(0)).collect();
+        let verb: Vec<u16> = "runas".encode_utf16().chain(Some(0)).collect();
+        let parameters: Vec<u16> = format!("--wait-for-parent {}", std::process::id())
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
+        let result = unsafe {
+            ShellExecuteW(
+                None,
+                PCWSTR(verb.as_ptr()),
+                PCWSTR(path.as_ptr()),
+                PCWSTR(parameters.as_ptr()),
+                None,
+                SW_SHOWNORMAL,
+            )
+        };
+        if result.0 as isize <= 32 {
+            return Err(format!("Administrator restart failed or was cancelled ({})", result.0 as isize));
+        }
+        app.exit(0);
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = app;
+        Err("Administrator restart is supported only on Windows".into())
+    }
+}
+
 fn default_shortcuts() -> ShortcutSettings {
     ShortcutSettings {
         open_widget_center: "Alt+W".to_string(),

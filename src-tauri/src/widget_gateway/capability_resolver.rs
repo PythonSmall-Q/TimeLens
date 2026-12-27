@@ -7,7 +7,7 @@ use crate::models::{WidgetGatewayRequest, WidgetGatewayRequestType};
 pub fn required_scope(request: &WidgetGatewayRequest) -> Option<&'static str> {
     match request.request_type {
         WidgetGatewayRequestType::Query => match request.scope.as_str() {
-            "metrics" | "sessions" | "categories" | "projects" | "tags" | "goals" | "rules"
+            "metrics" | "sessions" | "session-count" | "categories" | "projects" | "tags" | "goals" | "rules"
             | "focus" | "interruptions" | "hourly" => Some("screen-time:read"),
             "todos" => Some("todo:read"),
             "browser" => Some("browser:read"),
@@ -47,6 +47,7 @@ pub fn namespace_display(namespace: &str) -> String {
     match namespace {
         "metrics" => "usage metrics".to_string(),
         "sessions" => "focus sessions".to_string(),
+        "session-count" => "focus session count".to_string(),
         "categories" => "app categories".to_string(),
         "projects" => "project usage".to_string(),
         "tags" => "usage tags".to_string(),

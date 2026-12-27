@@ -192,6 +192,7 @@ export interface WidgetPermissionAuditEntry {
 export type WidgetQueryNamespace =
   | "metrics"
   | "sessions"
+  | "session-count"
   | "categories"
   | "projects"
   | "tags"

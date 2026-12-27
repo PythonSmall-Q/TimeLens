@@ -37,6 +37,8 @@ import type {
 import ExePickerInput from "@/components/ExePickerInput";
 import BackupSection from "./BackupSection";
 import LlmSettings from "./LlmSettings";
+import VisualStudio from "./VisualStudio";
+import NavigationStudio from "./NavigationStudio";
 
 import SettingsCard from "./SettingsCard";
 import { SKIN_PALETTES, type SkinPaletteId } from "@/utils/skinPalettes";
@@ -76,6 +78,9 @@ export default function Settings() {
   const [autoOpenWidgets, setAutoOpenWidgets] = useState(true);
   const [fadeOnBlur, setFadeOnBlur] = useState(true);
   const [installChannelInfo, setInstallChannelInfo] = useState<InstallChannelInfo | null>(null);
+  const [launchPrivilege, setLaunchPrivilege] = useState<{ supported: boolean; elevated: boolean } | null>(null);
+  const [launchPrivilegeError, setLaunchPrivilegeError] = useState<string | null>(null);
+  const [launchPrivilegeBusy, setLaunchPrivilegeBusy] = useState(false);
   const [dataHealth, setDataHealth] = useState<DataHealthSummary | null>(null);
   const [repairPreview, setRepairPreview] = useState<RepairAssistantResult | null>(null);
   const [retentionInfo, setRetentionInfo] = useState<RetentionPolicyInfo | null>(null);
@@ -441,6 +446,20 @@ export default function Settings() {
     };
     void loadWidgetPermissions();
   }, [excludeTimelens, setIdleTimePolicy, setIgnoreSystemProcesses, setTrackWindowTitles]);
+
+  useEffect(() => {
+    let disposed = false;
+    api.getLaunchPrivilege()
+      .then((privilege) => {
+        if (disposed) return;
+        setLaunchPrivilege(privilege);
+        setLaunchPrivilegeError(null);
+      })
+      .catch(() => {
+        if (!disposed) setLaunchPrivilegeError(t("startup.adminStatusFailed"));
+      });
+    return () => { disposed = true; };
+  }, [t]);
 
   // Load per-widget auto-blur preferences when the widget list is known.
   useEffect(() => {
@@ -981,6 +1000,8 @@ export default function Settings() {
       {/* Appearance */}
       {activeSection === "appearance" && (
       <SettingsCard icon={Moon} title={t("appearance")} description={t("appearanceDesc")}>
+        <VisualStudio />
+        <NavigationStudio />
         <SettingsRow label={t("theme.label")}>
           <div className="flex gap-2">
             {(["dark", "light", "system"] as const).map((th) => (
@@ -1595,6 +1616,35 @@ export default function Settings() {
   {/* Startup */}
       {activeSection === "startup" && (
       <SettingsCard icon={Rocket} title={t("startup.title")} description={t("startupDesc")}>
+        {installChannelInfo?.platform === "windows" && (
+          <div className="space-y-2 rounded-xl border border-surface-border p-3">
+            <SettingsRow label={t("startup.adminTitle")}>
+              <button
+                type="button"
+                disabled={!launchPrivilege?.supported || launchPrivilege.elevated || launchPrivilegeBusy}
+                onClick={async () => {
+                  try {
+                    if (!await tauriConfirm(t("startup.adminConfirm"), t("startup.adminTitle"))) return;
+                    setLaunchPrivilegeBusy(true);
+                    setLaunchPrivilegeError(null);
+                    await api.relaunchAsAdministrator();
+                  } catch (error) {
+                    setLaunchPrivilegeError(error instanceof Error ? error.message : String(error));
+                  } finally {
+                    setLaunchPrivilegeBusy(false);
+                  }
+                }}
+                className="ui-btn-secondary !text-xs disabled:opacity-50"
+              >
+                {launchPrivilege?.elevated ? t("startup.adminActive") : t("startup.adminRestart")}
+              </button>
+            </SettingsRow>
+            <p className="text-xs text-text-muted">
+              {launchPrivilege && !launchPrivilege.supported ? t("startup.adminUnavailable") : t("startup.adminHint")}
+            </p>
+            {launchPrivilegeError && <p role="alert" className="text-xs text-accent-red">{launchPrivilegeError}</p>}
+          </div>
+        )}
         {showStartupSettings && (
           <>
             <SettingsRow label={t("startup.launchAtStartup")}>
@@ -2334,6 +2384,7 @@ export default function Settings() {
             {t("profiles.create")}
           </button>
         </div>
+        {/* eslint-disable-next-line no-constant-binary-expression -- Profile creation is deliberately disabled. */}
         {profileDialogOpen && false && (
           <div className="rounded-lg border border-surface-border bg-surface-hover/40 p-3 space-y-2">
             <p className="text-xs text-text-secondary">{t("profiles.createTitle")}</p>

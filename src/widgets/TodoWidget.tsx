@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import {
   DndContext,
   closestCenter,
@@ -146,6 +146,12 @@ export default function TodoWidget({ widgetId }: Props) {
   });
   const inputRef = useRef<HTMLInputElement>(null);
 
+  const notifyTodosChanged = () => {
+    void emit("timelens-todos-changed", { source: widgetId }).catch((error: unknown) => {
+      console.error("Failed to synchronize todos with other windows", error);
+    });
+  };
+
   useEffect(() => {
     const onChanged = () => {
       client
@@ -223,6 +229,7 @@ export default function TodoWidget({ widgetId }: Props) {
     setTodos((prev) => [...prev, item]);
     setInput("");
     setSelectedGoalKey("");
+    notifyTodosChanged();
     inputRef.current?.focus();
   };
 
@@ -231,11 +238,13 @@ export default function TodoWidget({ widgetId }: Props) {
     setTodos((prev) =>
       prev.map((t) => (t.id === id ? { ...t, done: !t.done } : t))
     );
+    notifyTodosChanged();
   };
 
   const handleDelete = async (id: number) => {
     await client.deleteTodo(id);
     setTodos((prev) => prev.filter((t) => t.id !== id));
+    notifyTodosChanged();
   };
 
   const handleDragEnd = async (event: DragEndEvent) => {
@@ -246,12 +255,14 @@ export default function TodoWidget({ widgetId }: Props) {
     const reordered = arrayMove(todos, oldIndex, newIndex);
     setTodos(reordered);
     await client.reorderTodos(reordered.map((t) => t.id));
+    notifyTodosChanged();
   };
 
   const clearCompleted = async () => {
     const completed = todos.filter((t) => t.done);
     await Promise.all(completed.map((t) => client.deleteTodo(t.id)));
     setTodos((prev) => prev.filter((t) => !t.done));
+    notifyTodosChanged();
   };
 
   const remaining = todos.filter((t) => !t.done).length;

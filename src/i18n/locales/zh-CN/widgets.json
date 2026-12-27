@@ -148,6 +148,8 @@
     "delete": "删除待办"
   },
   "timer": {
+    "invalidDuration": "请输入 1 到 999 之间的整数分钟。",
+    "countdownComplete": "倒计时结束！",
     "title": "计时器",
     "pomodoro": "番茄钟",
     "countdown": "倒计时",
@@ -261,6 +263,8 @@
     "manualReason": "专注教练"
   },
   "quickCapture": {
+    "saveFailed": "保存失败，请重试。",
+    "syncFailed": "已保存，但无法通知其他窗口。",
     "title": "快速记录",
     "todo": "待办",
     "note": "便签",

@@ -137,6 +137,8 @@
     "delete": "Delete todo"
   },
   "timer": {
+    "invalidDuration": "Gib eine ganze Minutenzahl von 1 bis 999 ein.",
+    "countdownComplete": "Die Zeit ist um!",
     "title": "Timer",
     "pomodoro": "Pomodoro",
     "countdown": "Countdown",
@@ -250,6 +252,8 @@
     "manualReason": "Focus coach"
   },
   "quickCapture": {
+    "saveFailed": "Speichern fehlgeschlagen. Bitte versuche es erneut.",
+    "syncFailed": "Gespeichert, aber andere Fenster konnten nicht benachrichtigt werden.",
     "title": "Quick Capture",
     "todo": "Todo",
     "note": "Note",
