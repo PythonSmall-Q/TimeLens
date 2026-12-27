@@ -1560,10 +1560,18 @@ pub fn insert_browser_session(
     conn: &Connection,
     session: &crate::models::BrowserSession,
 ) -> Result<i64> {
-    conn.execute(
-        "INSERT INTO browser_sessions
-         (browser_name, tab_url, host, title, started_at, ended_at, duration_seconds, locale, synced_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+    insert_browser_session_with_client_id(conn, session, None)
+}
+
+pub fn insert_browser_session_with_client_id(
+    conn: &Connection,
+    session: &crate::models::BrowserSession,
+    client_session_id: Option<&str>,
+) -> Result<i64> {
+    let inserted = conn.execute(
+        "INSERT OR IGNORE INTO browser_sessions
+         (browser_name, tab_url, host, title, started_at, ended_at, duration_seconds, locale, synced_at, client_session_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
             session.browser_name,
             session.tab_url,
@@ -1574,9 +1582,20 @@ pub fn insert_browser_session(
             session.duration_seconds,
             session.locale,
             session.synced_at,
+            client_session_id,
         ],
     )?;
-    Ok(conn.last_insert_rowid())
+    if inserted > 0 {
+        return Ok(conn.last_insert_rowid());
+    }
+    if let Some(client_session_id) = client_session_id {
+        return conn.query_row(
+            "SELECT id FROM browser_sessions WHERE client_session_id = ?1",
+            params![client_session_id],
+            |row| row.get(0),
+        );
+    }
+    Err(rusqlite::Error::QueryReturnedNoRows)
 }
 
 pub fn get_recent_browser_sessions(
@@ -1610,6 +1629,14 @@ pub fn count_browser_sessions(conn: &Connection) -> Result<i64> {
     conn.query_row("SELECT COUNT(1) FROM browser_sessions", [], |row| {
         row.get(0)
     })
+}
+
+pub fn count_completed_focus_sessions(conn: &Connection) -> Result<i64> {
+    conn.query_row(
+        "SELECT COUNT(1) FROM focus_sessions WHERE ended_at IS NOT NULL",
+        [],
+        |row| row.get(0),
+    )
 }
 
 pub fn upsert_vscode_session(

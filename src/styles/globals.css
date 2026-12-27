@@ -137,6 +137,10 @@ html.no-widget-animations .widget-root--auto-blurred > * {
   transition: none !important;
 }
 
+html.no-widget-animations .widget-root::before {
+  animation: none !important;
+}
+
 html.no-chart-animations .recharts-wrapper *,
 html.no-chart-animations .recharts-surface * {
   animation: none !important;

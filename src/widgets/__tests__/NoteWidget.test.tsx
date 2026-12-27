@@ -6,9 +6,15 @@ import {
   renderWithProviders,
   resetWidgetMocks,
   mockGatewayState,
+  successResponse,
 } from "./test-utils";
 import NoteWidget from "../NoteWidget";
-import { readCapturedNotes, saveCapturedNote } from "../quickCaptureNotes";
+import {
+  readCapturedNotes,
+  readSeenCapturedNoteIds,
+  reconcileCapturedNoteTargets,
+  saveCapturedNote,
+} from "../quickCaptureNotes";
 
 describe("NoteWidget", () => {
   beforeEach(() => {
@@ -137,6 +143,39 @@ describe("NoteWidget", () => {
     ]));
   });
 
+  it("keeps the latest requested note selected when saves resolve slowly", async () => {
+    const notes = JSON.stringify([
+      { id: "n1", content: "First", updatedAt: new Date().toISOString() },
+      { id: "n2", content: "Second", updatedAt: new Date().toISOString() },
+      { id: "n3", content: "Third", updatedAt: new Date().toISOString() },
+    ]);
+    let releaseFirstWrite!: () => void;
+    let notifyFirstWrite!: () => void;
+    const firstWriteStarted = new Promise<void>((resolve) => { notifyFirstWrite = resolve; });
+    let holdFirstWrite = true;
+    mockTauriApi.widgetGatewayRequest.mockImplementation(async (request: {
+      request_type?: string;
+      payload?: { key?: string };
+    }) => {
+      if (request.request_type === "state_read") {
+        return successResponse(notes);
+      }
+      if (request.request_type === "state_write" && request.payload?.key === "notes" && holdFirstWrite) {
+        holdFirstWrite = false;
+        notifyFirstWrite();
+        await new Promise<void>((resolve) => { releaseFirstWrite = resolve; });
+      }
+      return successResponse(null);
+    });
+    renderWithProviders(<NoteWidget widgetId="note-test" />);
+    const editor = await screen.findByRole("textbox");
+    await userEvent.click(screen.getByRole("button", { name: /Second/ }));
+    await firstWriteStarted;
+    await userEvent.click(screen.getByRole("button", { name: /Third/ }));
+    releaseFirstWrite();
+    await waitFor(() => expect(editor).toHaveValue("Third"));
+  });
+
   it("imports captures made while closed without restoring deleted captures", async () => {
     saveCapturedNote("Captured while closed");
     mockGatewayState({ notes: null, notes_backup: null });
@@ -175,6 +214,22 @@ describe("NoteWidget", () => {
     renderWithProviders(<NoteWidget widgetId="note-two" />);
     await screen.findByDisplayValue("Shared capture");
     await waitFor(() => expect(readCapturedNotes()).toHaveLength(0));
+  });
+
+  it("bounds capture storage, seen history, and orphaned targets", () => {
+    for (let index = 0; index < 105; index += 1) {
+      saveCapturedNote(`Capture ${index}`, ["deleted-note-widget"]);
+    }
+    expect(readCapturedNotes()).toHaveLength(100);
+
+    localStorage.setItem("note-test-captured-note-ids", JSON.stringify(
+      Array.from({ length: 600 }, (_, index) => `capture-${index}`)
+    ));
+    expect(readSeenCapturedNoteIds("note-test").size).toBe(500);
+
+    reconcileCapturedNoteTargets([]);
+    expect(readCapturedNotes("new-note-widget")).toHaveLength(100);
+    expect(readCapturedNotes()[0].targets).toEqual([]);
   });
 
   it("keeps a capture available if saving the imported note fails", async () => {

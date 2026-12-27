@@ -77,8 +77,22 @@ test("retains failed sessions and removes only successfully sent sessions", asyn
   const failed = { url: "failed" };
   const sent = { url: "sent" };
   const { state, queue } = makeQueue([failed, sent]);
-  await queue.flush(async (session) => session.url === "sent");
-  assert.deepEqual(state.pending, [failed]);
+  const attemptedIds = [];
+  await queue.flush(async (session) => {
+    if (session.url === "failed") attemptedIds.push(session.sessionId);
+    return session.url === "sent";
+  });
+  assert.equal(state.pending.length, 1);
+  assert.equal(state.pending[0].url, failed.url);
+  const failedWithId = state.pending[0];
+  assert.ok(failedWithId.sessionId);
+  assert.deepEqual(attemptedIds, [failedWithId.sessionId]);
+  await queue.flush(async (session) => {
+    attemptedIds.push(session.sessionId);
+    return true;
+  });
+  assert.deepEqual(attemptedIds, [failedWithId.sessionId, failedWithId.sessionId]);
+  assert.deepEqual(state.pending, []);
 });
 
 test("records an active session only once when close events overlap", async () => {
@@ -105,6 +119,10 @@ test("does not clear a newer active session when an older close arrives", async 
 test("checkpoints only a focused, active session", async () => {
   const { state, queue } = makeQueue();
   state.active = { url: "current", startedAt: 123 };
+  state.focused = false;
+  await queue.checkpoint(456);
+  assert.equal(state.active.lastObservedAt, undefined);
+  state.focused = true;
   await queue.checkpoint(456);
   assert.equal(state.active.lastObservedAt, 456);
   state.userActive = false;

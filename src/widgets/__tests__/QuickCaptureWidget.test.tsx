@@ -53,7 +53,7 @@ describe("QuickCaptureWidget", () => {
   });
 
   it("persists captured notes for note widgets opened later", async () => {
-    mockTauriApi.getAllWidgets.mockResolvedValueOnce([
+    mockTauriApi.getAllWidgets.mockResolvedValue([
       { id: "note-one", widget_type: "note" },
       { id: "clock-one", widget_type: "clock" },
     ]);
@@ -66,6 +66,20 @@ describe("QuickCaptureWidget", () => {
       "timelens-notes-changed",
       expect.objectContaining({ source: "capture-test", content: "Offline capture" }),
     );
+  });
+
+  it("saves a recovery copy when note-widget enumeration fails", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockTauriApi.getAllWidgets.mockRejectedValue(new Error("widget list unavailable"));
+    renderWithProviders(<QuickCaptureWidget widgetId="capture-test" />);
+    await userEvent.click(screen.getByRole("button", { name: "Note" }));
+    const input = screen.getByPlaceholderText("Jot a quick note…");
+    await userEvent.type(input, "Keep this capture");
+    await userEvent.click(screen.getByRole("button", { name: "Save note" }));
+    expect(readCapturedNotes()).toEqual([
+      expect.objectContaining({ content: "Keep this capture", targets: [] }),
+    ]);
+    error.mockRestore();
   });
 
   it("does not leave a saved todo available for duplicate submission when notification fails", async () => {

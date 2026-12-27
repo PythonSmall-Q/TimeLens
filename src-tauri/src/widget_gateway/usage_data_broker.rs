@@ -67,6 +67,12 @@ fn query_sessions(conn: &Connection, payload: &Option<Value>) -> Result<Value, S
     Ok(serde_json::to_value(rows).unwrap_or(Value::Array(vec![])))
 }
 
+fn query_session_count(conn: &Connection) -> Result<Value, String> {
+    db::count_completed_focus_sessions(conn)
+        .map(|count| Value::from(count))
+        .map_err(|error| error.to_string())
+}
+
 fn query_categories(conn: &Connection, payload: &Option<Value>) -> Result<Value, String> {
     let today_str = today();
     let start = payload
@@ -261,6 +267,7 @@ pub fn handle_query(
     match namespace {
         "metrics" => query_metrics(conn, payload),
         "sessions" => query_sessions(conn, payload),
+        "session-count" => query_session_count(conn),
         "categories" => query_categories(conn, payload),
         "projects" => query_projects(conn, payload),
         "tags" => query_tags(conn, payload),
@@ -273,5 +280,31 @@ pub fn handle_query(
         "hourly" => query_hourly(conn, payload),
         "health" => query_health(conn, widget_id),
         _ => Err(format!("unknown widget query namespace: {}", namespace)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_count_aggregates_completed_sessions_only() {
+        let conn = Connection::open_in_memory().unwrap();
+        db::initialize(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO focus_sessions (started_at, ended_at, trigger_type, reason)
+             VALUES ('2026-01-01T10:00:00', '2026-01-01T10:10:00', 'manual', '')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO focus_sessions (started_at, trigger_type, reason)
+             VALUES ('2026-01-01T11:00:00', 'manual', '')",
+            [],
+        )
+        .unwrap();
+
+        let count = handle_query(&conn, "test", "session-count", &None).unwrap();
+        assert_eq!(count, Value::from(1));
     }
 }

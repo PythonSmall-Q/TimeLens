@@ -1,4 +1,4 @@
-export function createSessionQueue(storage, keys, limits) {
+export function createSessionQueue(storage, keys, limits, createSessionId = () => `${Date.now()}-${Math.random().toString(36).slice(2)}`) {
   let mutation = Promise.resolve();
   let flushing = null;
   let flushRequested = false;
@@ -65,6 +65,18 @@ export function createSessionQueue(storage, keys, limits) {
     });
   }
 
+  async function ensureSessionId(record) {
+    return mutate(async () => {
+      const { [keys.pendingSessions]: pending = [] } = await storage.get(keys.pendingSessions);
+      const index = pending.findIndex((entry) => JSON.stringify(entry) === JSON.stringify(record));
+      if (index < 0 || pending[index].sessionId) return record;
+      const identified = { ...pending[index], sessionId: createSessionId() };
+      pending[index] = identified;
+      await storage.set({ [keys.pendingSessions]: pending });
+      return identified;
+    });
+  }
+
   function flush(send) {
     if (flushing) {
       flushRequested = true;
@@ -76,7 +88,8 @@ export function createSessionQueue(storage, keys, limits) {
           flushRequested = false;
           const { [keys.pendingSessions]: pending = [] } = await storage.get(keys.pendingSessions);
           for (const session of pending) {
-            if (await send(session)) await removeSent(session);
+            const identified = session.sessionId ? session : await ensureSessionId(session);
+            if (await send(identified)) await removeSent(identified);
           }
         } while (flushRequested);
       } finally {

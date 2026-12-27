@@ -5,7 +5,11 @@ const Module = require("node:module");
 const vscode = {
   workspace: {
     getConfiguration: () => ({
-      get: (name, fallback) => name === "bridgeKey" ? "test-key-placeholder" : fallback,
+      get: (name, fallback) => name === "bridgeKey"
+        ? "test-key-placeholder"
+        : name === "enabled"
+          ? trackingEnabled
+          : fallback,
     }),
   },
   window: {},
@@ -19,7 +23,11 @@ const { SessionTracker } = require("../dist/sessionTracker.js");
 Module._load = originalLoad;
 
 const originalPost = api.postVsCodeSession;
-afterEach(() => { api.postVsCodeSession = originalPost; });
+let trackingEnabled = true;
+afterEach(() => {
+  api.postVsCodeSession = originalPost;
+  trackingEnabled = true;
+});
 
 const payload = (duration) => ({
   session_id: "session-1",
@@ -84,4 +92,28 @@ test("failed posts remain queued for a later retry", async () => {
   tracker.enqueueOrReplacePayload(payload(10));
   await tracker.flushPending();
   assert.equal(tracker.getQueueSize(), 1);
+});
+
+test("disabling tracking clears queued work while waiting for an in-flight post", async () => {
+  let release;
+  let notifyStarted;
+  const started = new Promise((resolve) => { notifyStarted = resolve; });
+  const calls = [];
+  api.postVsCodeSession = async (_url, session) => {
+    calls.push(session.session_id);
+    notifyStarted();
+    await new Promise((resolve) => { release = resolve; });
+  };
+  const tracker = new SessionTracker({});
+  tracker.enqueueOrReplacePayload(payload(10));
+  const inFlight = tracker.flushPending();
+  await started;
+  tracker.enqueueOrReplacePayload({ ...payload(20), session_id: "session-2" });
+  trackingEnabled = false;
+  const stopped = tracker.flushPending();
+  assert.equal(tracker.getQueueSize(), 0);
+  release();
+  await Promise.all([inFlight, stopped]);
+  assert.deepEqual(calls, ["session-1"]);
+  assert.equal(tracker.getQueueSize(), 0);
 });

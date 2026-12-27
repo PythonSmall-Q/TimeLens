@@ -1280,6 +1280,10 @@ mod tests {
             Some("screen-time:read")
         );
         assert_eq!(
+            capability_resolver::required_scope(&query_request("w1", "session-count", None)),
+            Some("screen-time:read")
+        );
+        assert_eq!(
             capability_resolver::required_scope(&query_request("w1", "health", None)),
             None
         );

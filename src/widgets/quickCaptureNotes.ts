@@ -8,8 +8,38 @@ export interface CapturedNote {
 }
 
 const CAPTURE_PREFIX = "timelens-quick-capture-note:";
+const MAX_CAPTURE_COUNT = 100;
+const MAX_CAPTURE_STORAGE_BYTES = 2 * 1024 * 1024;
+const MAX_CAPTURE_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+const MAX_SEEN_CAPTURE_IDS = 500;
+
+function capturedNoteKeys(): string[] {
+  const keys: string[] = [];
+  for (let index = 0; index < localStorage.length; index += 1) {
+    const key = localStorage.key(index);
+    if (key?.startsWith(CAPTURE_PREFIX)) keys.push(key);
+  }
+  return keys;
+}
 
 export function saveCapturedNote(content: string, targets: string[] = []): CapturedNote {
+  const now = Date.now();
+  const existing = capturedNoteKeys().map((key) => {
+    const raw = localStorage.getItem(key) ?? "";
+    let updatedAt = 0;
+    try {
+      updatedAt = Date.parse((JSON.parse(raw) as CapturedNote).updatedAt) || 0;
+    } catch {
+      // Keep malformed data rather than deleting a potentially recoverable capture.
+    }
+    return { key, raw, updatedAt };
+  }).sort((a, b) => a.updatedAt - b.updatedAt);
+  for (const entry of existing) {
+    if (entry.updatedAt > 0 && now - entry.updatedAt > MAX_CAPTURE_AGE_MS) {
+      localStorage.removeItem(entry.key);
+    }
+  }
+
   let id: string;
   do {
     id = `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
@@ -20,7 +50,24 @@ export function saveCapturedNote(content: string, targets: string[] = []): Captu
     updatedAt: new Date().toISOString(),
     targets: [...new Set(targets)],
   };
-  localStorage.setItem(`${CAPTURE_PREFIX}${note.id}`, JSON.stringify(note));
+  const key = `${CAPTURE_PREFIX}${note.id}`;
+  const serialized = JSON.stringify(note);
+  const retained = existing.filter((entry) => localStorage.getItem(entry.key) !== null);
+  let retainedBytes = retained.reduce((total, entry) => total + entry.raw.length * 2, 0);
+  let retainedCount = retained.length;
+  while (
+    retained.length > 0
+    && (retainedCount >= MAX_CAPTURE_COUNT || retainedBytes + serialized.length * 2 > MAX_CAPTURE_STORAGE_BYTES)
+  ) {
+    const oldest = retained.shift()!;
+    localStorage.removeItem(oldest.key);
+    retainedBytes -= oldest.raw.length * 2;
+    retainedCount -= 1;
+  }
+  if (serialized.length * 2 > MAX_CAPTURE_STORAGE_BYTES) {
+    throw new Error("Captured note exceeds the local recovery storage limit");
+  }
+  localStorage.setItem(key, serialized);
   return note;
 }
 
@@ -69,12 +116,33 @@ export function readCapturedNotes(widgetId?: string): CapturedNote[] {
 }
 
 export function readSeenCapturedNoteIds(widgetId: string): Set<string> {
-  const raw = localStorage.getItem(`${widgetId}-captured-note-ids`);
+  const key = `${widgetId}-captured-note-ids`;
+  const raw = localStorage.getItem(key);
   const parsed: unknown = raw ? JSON.parse(raw) : [];
   if (!Array.isArray(parsed) || !parsed.every((id) => typeof id === "string")) {
     throw new Error("Invalid captured note history");
   }
-  return new Set<string>(parsed);
+  const bounded = parsed.slice(-MAX_SEEN_CAPTURE_IDS);
+  if (bounded.length !== parsed.length) localStorage.setItem(key, JSON.stringify(bounded));
+  return new Set<string>(bounded);
+}
+
+export function reconcileCapturedNoteTargets(liveWidgetIds: string[]): void {
+  const live = new Set(liveWidgetIds);
+  for (const key of capturedNoteKeys()) {
+    const raw = localStorage.getItem(key);
+    if (!raw) continue;
+    try {
+      const note = JSON.parse(raw) as CapturedNote;
+      if (!Array.isArray(note.targets)) continue;
+      const targets = note.targets.filter((id) => live.has(id));
+      if (targets.length !== note.targets.length) {
+        localStorage.setItem(key, JSON.stringify({ ...note, targets }));
+      }
+    } catch {
+      // Leave malformed data for recovery or manual inspection.
+    }
+  }
 }
 
 export function cleanupCapturedNotes(notes: CapturedNote[]): void {

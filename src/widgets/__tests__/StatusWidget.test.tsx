@@ -106,4 +106,20 @@ describe("StatusWidget", () => {
     expect(screen.getAllByRole("checkbox")[0]).not.toBeChecked();
     expect(JSON.parse(writes()[writes().length - 1][0].payload.value).date).toBe("2025-01-02");
   });
+
+  it("preserves a legacy UTC habit state dated one day ahead of local time", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2025, 0, 1, 23, 30));
+    const legacyUtcState = JSON.stringify({
+      date: "2025-01-02",
+      habits: [{ id: "h1", title: "Read", note: "", done: true }],
+      streak: 3,
+      lastCompletedDate: "2025-01-02",
+    });
+    mockStatusResponses(legacyUtcState);
+    renderWithProviders(<StatusWidget widgetId="status-test" />);
+    await act(async () => {});
+    expect(screen.getByRole("checkbox", { name: "Read" })).toBeChecked();
+    expect(screen.getByText("3")).toBeInTheDocument();
+  });
 });

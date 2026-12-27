@@ -6,7 +6,7 @@ import { X, Check, StickyNote, ListTodo } from "lucide-react";
 import { useWidgetErrorReporter } from "@/hooks/useWidgetErrorReporter";
 import { useWidgetClient } from "@/hooks/useWidgetClient";
 import * as api from "@/services/tauriApi";
-import { saveCapturedNote } from "./quickCaptureNotes";
+import { reconcileCapturedNoteTargets, saveCapturedNote } from "./quickCaptureNotes";
 import clsx from "clsx";
 
 interface Props {
@@ -32,6 +32,16 @@ export default function QuickCaptureWidget({ widgetId }: Props) {
     if (resetSaved.current) clearTimeout(resetSaved.current);
   }, []);
 
+  useEffect(() => {
+    void api.getAllWidgets()
+      .then((widgets) => {
+        reconcileCapturedNoteTargets(
+          widgets.filter((widget) => widget.widget_type === "note").map((widget) => widget.id)
+        );
+      })
+      .catch((err: unknown) => console.error("Failed to enumerate note widgets for quick capture", err));
+  }, []);
+
   const flashSaved = useCallback(() => {
     setSaved(true);
     if (resetSaved.current) clearTimeout(resetSaved.current);
@@ -52,8 +62,15 @@ export default function QuickCaptureWidget({ widgetId }: Props) {
         eventName = "timelens-todos-changed";
         detail = { source: widgetId };
       } else {
-        const widgets = await api.getAllWidgets();
-        const note = saveCapturedNote(content, widgets.filter((widget) => widget.widget_type === "note").map((widget) => widget.id));
+        let targets: string[] = [];
+        try {
+          const widgets = await api.getAllWidgets();
+          targets = widgets.filter((widget) => widget.widget_type === "note").map((widget) => widget.id);
+          reconcileCapturedNoteTargets(targets);
+        } catch (err) {
+          console.error("Failed to enumerate note widgets for quick capture", err);
+        }
+        const note = saveCapturedNote(content, targets);
         eventName = "timelens-notes-changed";
         detail = { source: widgetId, ...note };
       }

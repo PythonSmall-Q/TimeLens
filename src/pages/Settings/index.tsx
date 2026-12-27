@@ -346,10 +346,6 @@ export default function Settings() {
       .then(setInstallChannelInfo)
       .catch(() => {});
 
-    api.getLaunchPrivilege()
-      .then(setLaunchPrivilege)
-      .catch(() => setLaunchPrivilegeError(t("startup.adminStatusFailed")));
-
     api.getDataHealthSummary()
       .then(setDataHealth)
       .catch(() => {});
@@ -449,7 +445,21 @@ export default function Settings() {
       }
     };
     void loadWidgetPermissions();
-  }, [excludeTimelens, setIdleTimePolicy, setIgnoreSystemProcesses, setTrackWindowTitles, t]);
+  }, [excludeTimelens, setIdleTimePolicy, setIgnoreSystemProcesses, setTrackWindowTitles]);
+
+  useEffect(() => {
+    let disposed = false;
+    api.getLaunchPrivilege()
+      .then((privilege) => {
+        if (disposed) return;
+        setLaunchPrivilege(privilege);
+        setLaunchPrivilegeError(null);
+      })
+      .catch(() => {
+        if (!disposed) setLaunchPrivilegeError(t("startup.adminStatusFailed"));
+      });
+    return () => { disposed = true; };
+  }, [t]);
 
   // Load per-widget auto-blur preferences when the widget list is known.
   useEffect(() => {

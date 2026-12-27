@@ -42,7 +42,7 @@ const MAX_PENDING_SESSIONS  = 200;
 const sessionQueue = createSessionQueue(chrome.storage.local, STORAGE_KEYS, {
   recent: MAX_RECENT_SESSIONS,
   pending: MAX_PENDING_SESSIONS,
-});
+}, () => crypto.randomUUID());
 let authRequiredCache = { value: false, expiresAt: 0 };
 let startupRecovery = Promise.resolve(true);
 
@@ -195,12 +195,6 @@ chrome.windows.onRemoved.addListener(async () => {
   await refreshActiveTabSession();
 });
 
-chrome.runtime.onSuspend.addListener(() => {
-  log("Extension suspending");
-  void startupRecovery.then((ready) => ready && sessionQueue.checkpoint(Date.now()))
-    .catch((error) => logError("Session checkpoint failed:", error));
-});
-
 // ── Core session logic ────────────────────────────────────────
 
 /** Returns true only when the window is focused AND the user is not idle. */
@@ -246,11 +240,18 @@ async function refreshActiveTabSession() {
   const { [STORAGE_KEYS.activeSession]: afterClose } = await chrome.storage.local.get(STORAGE_KEYS.activeSession);
   if (!afterClose) {
     const startedAt = Date.now();
-    const newSession = { ...next, startedAt, lastObservedAt: startedAt };
+    const newSession = {
+      ...next,
+      sessionId: crypto.randomUUID(),
+      startedAt,
+      lastObservedAt: startedAt,
+    };
     log("Starting new session:", newSession.url);
     await chrome.storage.local.set({
       [STORAGE_KEYS.activeSession]: newSession,
     });
+  } else {
+    await sessionQueue.checkpoint(Date.now());
   }
 }
 
@@ -365,6 +366,7 @@ async function syncSessionToDesktop(session) {
     log("syncSessionToDesktop:", session.url, "duration:", session.durationMs);
     const bridgeKey = await getBridgeKey();
     const body = JSON.stringify({
+      session_id: session.sessionId,
       browser_name: session.browserName,
       tab_url: session.url,
       host: session.host || "",

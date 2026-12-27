@@ -143,8 +143,19 @@ pub fn relaunch_as_administrator(app: AppHandle, window: tauri::WebviewWindow) -
         let exe = std::env::current_exe().map_err(|error| error.to_string())?;
         let path: Vec<u16> = exe.as_os_str().encode_wide().chain(Some(0)).collect();
         let verb: Vec<u16> = "runas".encode_utf16().chain(Some(0)).collect();
+        let parameters: Vec<u16> = format!("--wait-for-parent {}", std::process::id())
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
         let result = unsafe {
-            ShellExecuteW(None, PCWSTR(verb.as_ptr()), PCWSTR(path.as_ptr()), None, None, SW_SHOWNORMAL)
+            ShellExecuteW(
+                None,
+                PCWSTR(verb.as_ptr()),
+                PCWSTR(path.as_ptr()),
+                PCWSTR(parameters.as_ptr()),
+                None,
+                SW_SHOWNORMAL,
+            )
         };
         if result.0 as isize <= 32 {
             return Err(format!("Administrator restart failed or was cancelled ({})", result.0 as isize));

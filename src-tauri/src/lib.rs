@@ -529,6 +529,11 @@ fn cleanup_database_encryption(target_db_path: &Path, data_dir: &Path) {
 }
 
 pub fn run() {
+    #[cfg(target_os = "windows")]
+    if let Some(parent_pid) = relaunch_parent_pid(std::env::args()) {
+        wait_for_process_exit(parent_pid);
+    }
+
     // When Windows launches us via autostart from a console process (for
     // example, if the executable is a debug/console-subsystem build), detach
     // from the inherited console so no terminal window is shown to the user.
@@ -539,6 +544,7 @@ pub fn run() {
             unsafe {
                 let _ = windows::Win32::System::Console::FreeConsole();
             }
+
         }
     }
 
@@ -1307,6 +1313,32 @@ pub fn run() {
             }
         }
     });
+}
+
+#[cfg(target_os = "windows")]
+fn relaunch_parent_pid(args: impl Iterator<Item = String>) -> Option<u32> {
+    let mut args = args.skip(1);
+    while let Some(argument) = args.next() {
+        if argument == "--wait-for-parent" {
+            return args.next().and_then(|pid| pid.parse().ok()).filter(|pid| *pid != 0);
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn wait_for_process_exit(pid: u32) {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, WaitForSingleObject, INFINITE, PROCESS_SYNCHRONIZE,
+    };
+
+    if let Ok(process) = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) } {
+        unsafe {
+            let _ = WaitForSingleObject(process, INFINITE);
+            let _ = CloseHandle(process);
+        }
+    }
 }
 
 // ── Tray setup ────────────────────────────────────────────────

@@ -137,8 +137,8 @@
     "delete": "Delete todo"
   },
   "timer": {
-    "invalidDuration": "Enter a whole number of minutes from 1 to 999.",
-    "countdownComplete": "Time is up!",
+    "invalidDuration": "1～999分の整数を入力してください。",
+    "countdownComplete": "時間切れです！",
     "title": "Timer",
     "pomodoro": "Pomodoro",
     "countdown": "Countdown",
@@ -252,8 +252,8 @@
     "manualReason": "Focus coach"
   },
   "quickCapture": {
-    "saveFailed": "Could not save. Please try again.",
-    "syncFailed": "Saved, but other windows could not be notified.",
+    "saveFailed": "保存できませんでした。もう一度お試しください。",
+    "syncFailed": "保存しましたが、他のウィンドウに通知できませんでした。",
     "title": "Quick Capture",
     "todo": "Todo",
     "note": "Note",

@@ -18,6 +18,12 @@ interface NoteItem {
   updatedAt: string;
 }
 
+interface CurrentNoteState {
+  notes: NoteItem[];
+  selectedId: string;
+  draft: string;
+}
+
 const STATE_KEY = "notes";
 const BACKUP_KEY = "notes_backup";
 
@@ -70,7 +76,9 @@ export default function NoteWidget({ widgetId }: Props) {
   const autosaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [captureVersion, setCaptureVersion] = useState(0);
   const captureQueue = useRef<Promise<void>>(Promise.resolve());
-  const currentNotes = useRef({ notes, selectedId, draft });
+  const persistenceQueue = useRef<Promise<void>>(Promise.resolve());
+  const selectionRequest = useRef(0);
+  const currentNotes = useRef<CurrentNoteState>({ notes, selectedId, draft });
   currentNotes.current = { notes, selectedId, draft };
 
   // Load notes from gateway state on mount, migrating legacy localStorage if needed.
@@ -139,25 +147,36 @@ export default function NoteWidget({ widgetId }: Props) {
     [notes, selectedId]
   );
 
-  const persist = useCallback(async (nextNotes: NoteItem[]) => {
-    setNotes(nextNotes);
-    try {
+  const persist = useCallback(async (
+    nextNotes: NoteItem[] | ((current: CurrentNoteState) => NoteItem[])
+  ) => {
+    const operation = persistenceQueue.current.then(async () => {
+      const current = currentNotes.current;
+      const resolved = typeof nextNotes === "function" ? nextNotes(current) : nextNotes;
+      const serialized = serializeNotes(resolved);
       await Promise.all([
-        client.setState(STATE_KEY, serializeNotes(nextNotes)),
-        client.setState(BACKUP_KEY, serializeNotes(nextNotes)),
+        client.setState(STATE_KEY, serialized),
+        client.setState(BACKUP_KEY, serialized),
       ]);
+      currentNotes.current = { ...currentNotes.current, notes: resolved };
+      setNotes(resolved);
       setLastSavedAt(new Date());
+      setSaveState("idle");
+    });
+    persistenceQueue.current = operation.catch(() => {});
+    try {
+      await operation;
       return true;
     } catch {
       return false;
     }
   }, [client]);
 
-  const notesWithDraft = useCallback(() => notes.map((note) =>
-    note.id === selectedId && note.content !== draft
-      ? { ...note, content: draft, updatedAt: new Date().toISOString() }
+  const notesWithDraft = useCallback((current: CurrentNoteState) => current.notes.map((note) =>
+    note.id === current.selectedId && note.content !== current.draft
+      ? { ...note, content: current.draft, updatedAt: new Date().toISOString() }
       : note
-  ), [notes, selectedId, draft]);
+  ), []);
 
   useEffect(() => {
     const onNoteCaptured = () => setCaptureVersion((version) => version + 1);
@@ -196,49 +215,46 @@ export default function NoteWidget({ widgetId }: Props) {
         cleanupCapturedNotes(available);
         return;
       }
+      const imported = await persist((current) => {
+        const existingIds = new Set(current.notes.map((note) => note.id));
+        const existingContent = new Set(current.notes.map((note) => note.content));
+        const pending = captured.filter((note) => {
+          if (existingIds.has(note.id) || (note.legacy && existingContent.has(note.content))) return false;
+          if (note.legacy) existingContent.add(note.content);
+          return true;
+        }).map(({ id, content, updatedAt }) => ({ id, content, updatedAt }));
+        return [...pending, ...notesWithDraft(current)];
+      });
+      if (!imported) throw new Error("Failed to save captured notes");
       const current = currentNotes.current;
-      const existingIds = new Set(current.notes.map((note) => note.id));
-      const existingContent = new Set(current.notes.map((note) => note.content));
-      const pending = captured.filter((note) => {
-        if (existingIds.has(note.id) || (note.legacy && existingContent.has(note.content))) return false;
-        if (note.legacy) existingContent.add(note.content);
-        return true;
-      }).map(({ id, content, updatedAt }) => ({ id, content, updatedAt }));
-      if (pending.length > 0) {
-        const existing = current.notes.map((note) =>
-          note.id === current.selectedId && note.content !== current.draft
-            ? { ...note, content: current.draft, updatedAt: new Date().toISOString() }
-            : note
-        );
-        const next = [...pending, ...existing];
-        if (!await persist(next)) throw new Error("Failed to save captured notes");
-        currentNotes.current = { ...currentNotes.current, notes: next };
-        if (!current.selectedId && !disposed) {
-          setSelectedId(next[0].id);
-          setDraft(next[0].content);
-        }
+      if (!current.selectedId && current.notes.length > 0 && !disposed) {
+        const first = current.notes[0];
+        currentNotes.current = { ...current, selectedId: first.id, draft: first.content };
+        setSelectedId(first.id);
+        setDraft(first.content);
       }
       captured.forEach((note) => seen.add(note.id));
-      localStorage.setItem(seenKey, JSON.stringify([...seen]));
+      localStorage.setItem(seenKey, JSON.stringify([...seen].slice(-500)));
       cleanupCapturedNotes(available);
     }).catch((error: unknown) => {
       console.error("Failed to import captured notes", error);
       if (!disposed) setSaveState("error");
     });
     return () => { disposed = true; };
-  }, [loaded, captureVersion, persist, widgetId]);
+  }, [loaded, captureVersion, notesWithDraft, persist, widgetId]);
 
   // Auto-save draft after debounce.
   useEffect(() => {
     if (!selectedNote || draft === selectedNote.content) return;
     if (autosaveTimer.current) clearTimeout(autosaveTimer.current);
     autosaveTimer.current = setTimeout(() => {
-      const next = notes.map((n) =>
-        n.id === selectedNote.id
-          ? { ...n, content: draft, updatedAt: new Date().toISOString() }
-          : n
-      );
-      void persist(next);
+      const noteId = selectedNote.id;
+      const content = draft;
+      void persist((current) => current.notes.map((note) =>
+        note.id === noteId
+          ? { ...note, content, updatedAt: new Date().toISOString() }
+          : note
+      ));
     }, 800);
     return () => {
       if (autosaveTimer.current) clearTimeout(autosaveTimer.current);
@@ -253,9 +269,13 @@ export default function NoteWidget({ widgetId }: Props) {
         const backup = parseNotes(backupRaw);
         if (backup.length > 0 && notes.length === 0) {
           setShowRecovered(true);
-          await persist(backup);
-          setSelectedId(backup[0]?.id ?? "");
-          setDraft(backup[0]?.content ?? "");
+          if (!await persist((current) => current.notes.length === 0 ? backup : current.notes)) return;
+          const current = currentNotes.current;
+          if (current.selectedId || current.notes.length === 0) return;
+          const first = current.notes[0];
+          currentNotes.current = { ...current, selectedId: first.id, draft: first.content };
+          setSelectedId(first.id);
+          setDraft(first.content);
           const hideTimer = setTimeout(() => setShowRecovered(false), 4000);
           return () => clearTimeout(hideTimer);
         }
@@ -267,44 +287,52 @@ export default function NoteWidget({ widgetId }: Props) {
   }, [loaded, notes.length, client, persist]);
 
   const addNote = async () => {
-    const next = [makeNote(""), ...notesWithDraft()];
-    if (!await persist(next)) {
+    const created = makeNote("");
+    if (!await persist((current) => [created, ...notesWithDraft(current)])) {
       setSaveState("error");
       return;
     }
-    setSelectedId(next[0].id);
+    currentNotes.current = { ...currentNotes.current, selectedId: created.id, draft: "" };
+    setSelectedId(created.id);
     setDraft("");
   };
 
   const openNote = async (id: string) => {
-    if (id === selectedId) return;
-    const note = notes.find((n) => n.id === id);
+    const request = ++selectionRequest.current;
+    if (id === currentNotes.current.selectedId) return;
+    const note = currentNotes.current.notes.find((n) => n.id === id);
     if (!note) return;
-    if (selectedNote && selectedNote.content !== draft && !await persist(notesWithDraft())) {
-      setSaveState("error");
+    if (!await persist((current) => notesWithDraft(current))) {
+      if (request === selectionRequest.current) setSaveState("error");
       return;
     }
+    if (request !== selectionRequest.current) return;
+    const latestNote = currentNotes.current.notes.find((item) => item.id === id);
+    if (!latestNote) return;
+    currentNotes.current = { ...currentNotes.current, selectedId: id, draft: latestNote.content };
     setSelectedId(id);
-    setDraft(note.content);
+    setDraft(latestNote.content);
   };
 
   const saveCurrent = async () => {
-    if (!selectedNote) return;
+    if (!currentNotes.current.selectedId) return;
     setSaveState("saving");
-    const next = notes.map((n) =>
-      n.id === selectedNote.id
-        ? { ...n, content: draft, updatedAt: new Date().toISOString() }
-        : n
-    );
-    const saved = await persist(next);
+    const saved = await persist((current) => notesWithDraft(current));
     setSaveState(saved ? "idle" : "error");
   };
 
   const deleteCurrent = async () => {
-    if (!selectedNote) return;
-    const next = notes.filter((n) => n.id !== selectedNote.id);
-    await persist(next);
-    const fallback = next[0] ?? null;
+    const selected = currentNotes.current.selectedId;
+    if (!selected) return;
+    const saved = await persist((current) => {
+      return current.notes.filter((note) => note.id !== selected);
+    });
+    if (!saved) {
+      setSaveState("error");
+      return;
+    }
+    const fallback = currentNotes.current.notes[0] ?? null;
+    currentNotes.current = { ...currentNotes.current, selectedId: fallback?.id ?? "", draft: fallback?.content ?? "" };
     setSelectedId(fallback?.id ?? "");
     setDraft(fallback?.content ?? "");
   };
@@ -313,8 +341,13 @@ export default function NoteWidget({ widgetId }: Props) {
     try {
       const backupRaw = await client.getState(BACKUP_KEY);
       const backup = parseNotes(backupRaw);
-      if (backup.length > 0) {
-        await persist(backup);
+      if (backup.length > 0 && await persist(backup)) {
+        currentNotes.current = {
+          ...currentNotes.current,
+          notes: backup,
+          selectedId: backup[0]?.id ?? "",
+          draft: backup[0]?.content ?? "",
+        };
         setSelectedId(backup[0]?.id ?? "");
         setDraft(backup[0]?.content ?? "");
         setShowRecovered(true);

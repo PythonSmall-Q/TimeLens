@@ -29,6 +29,12 @@ function todayKey(): string {
   return todayString();
 }
 
+function nextDayKey(date: string): string {
+  const next = new Date(`${date}T00:00:00`);
+  next.setDate(next.getDate() + 1);
+  return localDateTimeString(next).slice(0, 10);
+}
+
 function yesterdayKey(): string {
   const d = new Date();
   d.setDate(d.getDate() - 1);
@@ -68,8 +74,17 @@ function parseHabitState(raw: string | null, fallback: HabitItem[]): HabitState 
     const streak = typeof parsed.streak === "number" ? parsed.streak : 0;
     const lastCompletedDate = typeof parsed.lastCompletedDate === "string" ? parsed.lastCompletedDate : null;
 
+    const storedDate = typeof parsed.date === "string" ? parsed.date : "";
+    if (storedDate === nextDayKey(currentDate)) {
+      return {
+        date: currentDate,
+        habits: safeHabits,
+        streak,
+        lastCompletedDate: lastCompletedDate === storedDate ? currentDate : lastCompletedDate,
+      };
+    }
     // Day changed: keep content, reset checkboxes.
-    if (parsed.date !== currentDate) {
+    if (storedDate !== currentDate) {
       return {
         date: currentDate,
         habits: safeHabits.map((h) => ({ ...h, done: false })),

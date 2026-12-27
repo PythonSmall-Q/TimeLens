@@ -79,6 +79,7 @@ struct BrowserLinkResponse {
 
 #[derive(Deserialize, Serialize)]
 struct BrowserSessionInput {
+    session_id: Option<String>,
     browser_name: String,
     tab_url: String,
     host: String,
@@ -475,6 +476,14 @@ async fn post_browser_session(
             return axum::http::StatusCode::BAD_REQUEST;
         }
     };
+    if payload
+        .session_id
+        .as_deref()
+        .is_some_and(|id| id.trim().is_empty() || id.len() > 128)
+    {
+        write_api_audit_log(&conn, "", endpoint, method, 400, "invalid_session_id");
+        return axum::http::StatusCode::BAD_REQUEST;
+    }
 
     let client_id = match enforce_api_governance_internal(
         &conn,
@@ -523,7 +532,13 @@ async fn post_browser_session(
         synced_at: synced_at.clone(),
     };
 
-    if db::insert_browser_session(&conn, &session).is_err() {
+    if db::insert_browser_session_with_client_id(
+        &conn,
+        &session,
+        payload.session_id.as_deref(),
+    )
+    .is_err()
+    {
         write_api_audit_log(
             &conn,
             &client_id,
@@ -1035,6 +1050,25 @@ mod tests {
             post_browser_session(State(state), signed_headers(b"different"), body)
                 .await.into_response().status(),
             StatusCode::FORBIDDEN
+        );
+    }
+
+    #[tokio::test]
+    async fn browser_session_retries_are_idempotent() {
+        let state = test_state();
+        let body = Bytes::from_static(br#"{"session_id":"stable-session-1","browser_name":"Chrome","tab_url":"https://example.com/","host":"example.com","title":"Tab","started_at":"2026-01-01T10:00:00","ended_at":"2026-01-01T10:01:00","duration_seconds":60,"locale":"en"}"#);
+        for _ in 0..2 {
+            assert_eq!(
+                post_browser_session(State(state.clone()), signed_headers(&body), body.clone())
+                    .await
+                    .into_response()
+                    .status(),
+                StatusCode::NO_CONTENT
+            );
+        }
+        assert_eq!(
+            db::count_browser_sessions(&state.db.lock().unwrap()).unwrap(),
+            1
         );
     }
 

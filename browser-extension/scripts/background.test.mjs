@@ -157,13 +157,19 @@ test("overlapping idle and focus changes record the active session once", async 
   }
 });
 
-test("service-worker suspension preserves the active session", async () => {
+test("periodic heartbeat checkpoints an active session", async () => {
   const oldObservation = Date.now() - 3000;
   state["timelens.activeSession"].lastObservedAt = oldObservation;
-  listeners.suspend();
-  await waitForCondition(() => state["timelens.activeSession"]?.lastObservedAt > oldObservation);
-  assert.equal(state["timelens.activeSession"].url, activeTab.url);
-  assert.equal(state["timelens.recentSessions"], undefined);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ version: "2.3.2" }) });
+  try {
+    listeners.alarm({ name: "timelens-api-heartbeat" });
+    await waitForCondition(() => state["timelens.activeSession"]?.lastObservedAt > oldObservation);
+    assert.equal(state["timelens.activeSession"].url, activeTab.url);
+    assert.equal(state["timelens.recentSessions"], undefined);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test("browser startup ends a stale session at its last observed time", async () => {

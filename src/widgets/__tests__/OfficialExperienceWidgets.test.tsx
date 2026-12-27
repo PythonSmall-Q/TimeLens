@@ -27,18 +27,18 @@ describe("official experience widgets", () => {
   });
 
   it("counts only completed sessions", async () => {
-    mockGatewayResponse([{ ended_at: "2026-01-01T10:00:00" }, { ended_at: null }]);
+    mockGatewayResponse(1);
     renderWithProviders(<FocusStreakWidget widgetId="focus-streak-test" />);
     expect(await screen.findByText("1")).toBeInTheDocument();
   });
 
   it("refreshes completed session counts while the widget remains open", async () => {
     vi.useFakeTimers();
-    mockGatewayResponse([{ ended_at: null }]);
+    mockGatewayResponse(0);
     renderWithProviders(<FocusStreakWidget widgetId="focus-streak-test" />);
     await act(async () => {});
     expect(screen.getByText("0")).toBeInTheDocument();
-    mockGatewayResponse([{ ended_at: "2026-01-01T10:00:00" }]);
+    mockGatewayResponse(1);
     await act(async () => vi.advanceTimersByTime(30_000));
     expect(screen.getByText("1")).toBeInTheDocument();
   });

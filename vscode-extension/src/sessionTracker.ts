@@ -220,6 +220,10 @@ export class SessionTracker {
   }
 
   private flushPending(): Promise<void> {
+    if (!this.enabled()) {
+      this.pendingQueue.length = 0;
+      return this.flushInFlight ?? Promise.resolve();
+    }
     if (!this.flushInFlight) {
       this.flushInFlight = this.drainPending().finally(() => {
         this.flushInFlight = null;
@@ -242,7 +246,7 @@ export class SessionTracker {
       this.appendLog(`Bridge key configured: ${bridgeKey ? "yes" : "NO"}`);
     }
 
-    while (this.pendingQueue.length > 0) {
+    while (this.pendingQueue.length > 0 && this.enabled()) {
       const head = this.pendingQueue[0];
       try {
         this.appendLog(`POST /api/vscode/sessions  session_id=${head.session_id}  duration=${head.duration_seconds}s`);
