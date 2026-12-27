@@ -151,7 +151,7 @@ export function cleanupCapturedNotes(notes: CapturedNote[]): void {
     if (!note.storageKey) continue;
     if (note.legacy) {
       legacyKeys.add(note.storageKey);
-    } else if (note.targets.length === 0 || note.targets.every((id) => readSeenCapturedNoteIds(id).has(note.id))) {
+    } else if (note.targets.length > 0 && note.targets.every((id) => readSeenCapturedNoteIds(id).has(note.id))) {
       localStorage.removeItem(note.storageKey);
     }
   }

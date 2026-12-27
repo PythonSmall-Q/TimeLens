@@ -216,6 +216,20 @@ describe("NoteWidget", () => {
     await waitFor(() => expect(readCapturedNotes()).toHaveLength(0));
   });
 
+  it("keeps an unscoped recovery capture available to each note widget", async () => {
+    saveCapturedNote("Recovery capture");
+    mockGatewayState({ notes: null, notes_backup: null });
+    const first = renderWithProviders(<NoteWidget widgetId="note-one" />);
+    await screen.findByDisplayValue("Recovery capture");
+    expect(readCapturedNotes("note-two")).toHaveLength(1);
+    first.unmount();
+
+    mockGatewayState({ notes: null, notes_backup: null });
+    renderWithProviders(<NoteWidget widgetId="note-two" />);
+    await screen.findByDisplayValue("Recovery capture");
+    expect(readCapturedNotes("note-two")).toHaveLength(1);
+  });
+
   it("bounds capture storage, seen history, and orphaned targets", () => {
     for (let index = 0; index < 105; index += 1) {
       saveCapturedNote(`Capture ${index}`, ["deleted-note-widget"]);
