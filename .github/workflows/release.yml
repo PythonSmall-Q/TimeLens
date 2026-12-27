@@ -62,6 +62,7 @@ jobs:
             exit 1
           fi
 
+          git checkout "refs/tags/$TAG"
           echo "version=$TAG" >> "$GITHUB_OUTPUT"
 
       # ── macOS: universal binary needs both targets ──────────────────────────
@@ -192,6 +193,7 @@ jobs:
             Write-Error "Tag not found: $tag"
           }
 
+          git checkout "refs/tags/$tag"
           $versionNoV = $tag.TrimStart('v')
           $msixVersion = "$versionNoV.0"
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
@@ -295,9 +297,10 @@ jobs:
         shell: bash
         run: |
           mkdir -p release-packages
-          VSIX="$(find vscode-extension -maxdepth 1 -type f -name '*.vsix' -print -quit)"
+          VSIX="vscode-extension/timelens-vscode-extension-$(node -p "require('./vscode-extension/package.json').version").vsix"
           EDGE_ZIP="$(find browser-extension/dist -maxdepth 1 -type f -name 'timelens-*-edge.zip' -print -quit)"
           test -n "$VSIX" && test -n "$EDGE_ZIP"
+          test -f "$VSIX"
           cp "$VSIX" "release-packages/TimeLens-${{ steps.release_tag.outputs.version }}-vscode.vsix"
           cp "$EDGE_ZIP" "release-packages/TimeLens-${{ steps.release_tag.outputs.version }}-edge.zip"
 
@@ -344,6 +347,7 @@ jobs:
             Write-Error "Tag not found: $tag"
           }
 
+          git checkout "refs/tags/$tag"
           $versionNoV = $tag.TrimStart('v')
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "version=$versionNoV" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
