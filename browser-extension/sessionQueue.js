@@ -1,4 +1,4 @@
-export function createSessionQueue(storage, keys, limits, createSessionId = () => `${Date.now()}-${Math.random().toString(36).slice(2)}`) {
+export function createSessionQueue(storage, keys, limits, createSessionId = () => globalThis.crypto.randomUUID()) {
   let mutation = Promise.resolve();
   let flushing = null;
   let flushRequested = false;
