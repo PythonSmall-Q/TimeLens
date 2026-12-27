@@ -103,6 +103,7 @@ describe("QuickCaptureWidget", () => {
     ]));
 
     releaseMountEnumeration([]);
+    await pendingMountEnumeration;
     await waitFor(() => expect(readCapturedNotes()).toEqual([
       expect.objectContaining({ content: "Targeted capture", targets: ["live-note"] }),
     ]));

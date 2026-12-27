@@ -1598,6 +1598,67 @@ pub fn insert_browser_session_with_client_id(
     Err(rusqlite::Error::QueryReturnedNoRows)
 }
 
+pub fn upsert_browser_session_from_backup(
+    conn: &Connection,
+    session: &crate::models::BrowserSession,
+) -> Result<()> {
+    if let Some(client_session_id) = session.client_session_id.as_deref() {
+        let updated = conn.execute(
+            "UPDATE browser_sessions
+             SET browser_name = ?1, tab_url = ?2, host = ?3, title = ?4,
+                 started_at = ?5, ended_at = ?6, duration_seconds = ?7,
+                 locale = ?8, synced_at = ?9
+             WHERE client_session_id = ?10",
+            params![
+                session.browser_name,
+                session.tab_url,
+                session.host,
+                session.title,
+                session.started_at,
+                session.ended_at,
+                session.duration_seconds,
+                session.locale,
+                session.synced_at,
+                client_session_id,
+            ],
+        )?;
+        if updated > 0 {
+            return Ok(());
+        }
+    }
+
+    conn.execute(
+        "INSERT INTO browser_sessions
+         (id, browser_name, tab_url, host, title, started_at, ended_at, duration_seconds, locale, synced_at, client_session_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+         ON CONFLICT(id) DO UPDATE SET
+           browser_name = excluded.browser_name,
+           tab_url = excluded.tab_url,
+           host = excluded.host,
+           title = excluded.title,
+           started_at = excluded.started_at,
+           ended_at = excluded.ended_at,
+           duration_seconds = excluded.duration_seconds,
+           locale = excluded.locale,
+           synced_at = excluded.synced_at,
+           client_session_id = COALESCE(excluded.client_session_id, browser_sessions.client_session_id)",
+        params![
+            session.id,
+            session.browser_name,
+            session.tab_url,
+            session.host,
+            session.title,
+            session.started_at,
+            session.ended_at,
+            session.duration_seconds,
+            session.locale,
+            session.synced_at,
+            session.client_session_id,
+        ],
+    )?;
+    Ok(())
+}
+
 pub fn get_recent_browser_sessions(
     conn: &Connection,
     limit: i64,
@@ -2523,6 +2584,50 @@ mod tests {
         let restored: crate::models::BrowserSession =
             serde_json::from_str(&serde_json::to_string(&exported[0]).unwrap()).unwrap();
         assert_eq!(restored.client_session_id.as_deref(), Some("stable-session-id"));
+    }
+
+    #[test]
+    fn browser_session_backup_merge_prioritizes_client_session_id() {
+        let conn = test_db();
+        let make_session = |id, client_session_id: &str, title: &str| {
+            crate::models::BrowserSession {
+                id: Some(id),
+                client_session_id: Some(client_session_id.to_string()),
+                browser_name: "Chrome".to_string(),
+                tab_url: "https://example.com/".to_string(),
+                host: "example.com".to_string(),
+                title: title.to_string(),
+                started_at: "2026-12-27T00:00:00".to_string(),
+                ended_at: "2026-12-27T00:01:00".to_string(),
+                duration_seconds: 60,
+                locale: "en".to_string(),
+                synced_at: "2026-12-27T00:01:00".to_string(),
+            }
+        };
+        upsert_browser_session_from_backup(&conn, &make_session(11, "session-a", "Original A"))
+            .unwrap();
+        upsert_browser_session_from_backup(&conn, &make_session(12, "session-b", "Original B"))
+            .unwrap();
+        upsert_browser_session_from_backup(&conn, &make_session(11, "session-b", "Restored B"))
+            .unwrap();
+
+        let rows: Vec<(i64, String, String)> = {
+            let mut statement = conn
+                .prepare("SELECT id, client_session_id, title FROM browser_sessions ORDER BY id")
+                .unwrap();
+            statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        };
+        assert_eq!(
+            rows,
+            vec![
+                (11, "session-a".to_string(), "Original A".to_string()),
+                (12, "session-b".to_string(), "Restored B".to_string()),
+            ]
+        );
     }
 
     /// Insert an app_usage segment whose activity starts at `first_seen`.

@@ -530,9 +530,10 @@ fn cleanup_database_encryption(target_db_path: &Path, data_dir: &Path) {
 
 pub fn run() {
     #[cfg(target_os = "windows")]
-    if let Some(parent_pid) = relaunch_parent_pid(std::env::args()) {
-        wait_for_process_exit(parent_pid);
-    }
+    let startup_diagnostic = relaunch_parent_pid(std::env::args())
+        .and_then(|parent_pid| wait_for_process_exit(parent_pid).err());
+    #[cfg(not(target_os = "windows"))]
+    let startup_diagnostic: Option<String> = None;
 
     // When Windows launches us via autostart from a console process (for
     // example, if the executable is a debug/console-subsystem build), detach
@@ -559,13 +560,24 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
-        .setup(|app| {
+        .setup(move |app| {
             // Initialize file logger as early as possible in setup.
-            if let Ok(log_dir) = app.path().app_log_dir() {
+            let logger_initialized = if let Ok(log_dir) = app.path().app_log_dir() {
                 if let Err(e) = init_file_logger(&log_dir) {
                     eprintln!("TimeLens logger initialization failed: {}", e);
+                    false
                 } else {
                     log::info!("Logger initialized at {}", log_dir.join("timelens.log").display());
+                    true
+                }
+            } else {
+                false
+            };
+            if let Some(diagnostic) = startup_diagnostic.as_deref() {
+                if logger_initialized {
+                    log::warn!("{}", diagnostic);
+                } else {
+                    eprintln!("{}", diagnostic);
                 }
             }
 
@@ -1327,7 +1339,7 @@ fn relaunch_parent_pid(args: impl Iterator<Item = String>) -> Option<u32> {
 }
 
 #[cfg(target_os = "windows")]
-fn wait_for_process_exit(pid: u32) {
+fn wait_for_process_exit(pid: u32) -> Result<(), String> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{
         OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
@@ -1340,16 +1352,17 @@ fn wait_for_process_exit(pid: u32) {
             let _ = CloseHandle(process);
         }
         if started_waiting.elapsed() >= std::time::Duration::from_secs(30) {
-            log::warn!(
+            return Err(format!(
                 "Timed out waiting for parent process {} to exit; continuing startup with database retry handling",
                 pid
-            );
+            ));
         }
+        Ok(())
     } else {
-        log::warn!(
+        Err(format!(
             "Could not open parent process {} during elevated restart; continuing startup with database retry handling",
             pid
-        );
+        ))
     }
 }
 

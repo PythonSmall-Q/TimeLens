@@ -1140,36 +1140,7 @@ pub fn import_data_json(payload: String, db: State<DbState>) -> Result<(), Strin
     }
 
     for session in bundle.browser_sessions {
-        tx.execute(
-            "INSERT INTO browser_sessions
-             (id, browser_name, tab_url, host, title, started_at, ended_at, duration_seconds, locale, synced_at, client_session_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
-             ON CONFLICT DO UPDATE SET
-               browser_name = excluded.browser_name,
-               tab_url = excluded.tab_url,
-               host = excluded.host,
-               title = excluded.title,
-               started_at = excluded.started_at,
-               ended_at = excluded.ended_at,
-               duration_seconds = excluded.duration_seconds,
-               locale = excluded.locale,
-               synced_at = excluded.synced_at,
-               client_session_id = COALESCE(excluded.client_session_id, browser_sessions.client_session_id)",
-            params![
-                session.id,
-                session.browser_name,
-                session.tab_url,
-                session.host,
-                session.title,
-                session.started_at,
-                session.ended_at,
-                session.duration_seconds,
-                session.locale,
-                session.synced_at,
-                session.client_session_id,
-            ],
-        )
-        .map_err(|e| e.to_string())?;
+        db::upsert_browser_session_from_backup(&tx, &session).map_err(|e| e.to_string())?;
     }
 
     for cfg in bundle.widget_configs {
