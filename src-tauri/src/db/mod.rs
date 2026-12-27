@@ -2589,8 +2589,8 @@ mod tests {
     #[test]
     fn browser_session_backup_merge_prioritizes_client_session_id() {
         let conn = test_db();
-        let make_session = |id, client_session_id: &str, title: &str| {
-            crate::models::BrowserSession {
+        let make_session =
+            |id, client_session_id: &str, title: &str| crate::models::BrowserSession {
                 id: Some(id),
                 client_session_id: Some(client_session_id.to_string()),
                 browser_name: "Chrome".to_string(),
@@ -2602,8 +2602,7 @@ mod tests {
                 duration_seconds: 60,
                 locale: "en".to_string(),
                 synced_at: "2026-12-27T00:01:00".to_string(),
-            }
-        };
+            };
         upsert_browser_session_from_backup(&conn, &make_session(11, "session-a", "Original A"))
             .unwrap();
         upsert_browser_session_from_backup(&conn, &make_session(12, "session-b", "Original B"))
