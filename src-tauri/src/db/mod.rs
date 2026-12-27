@@ -1603,7 +1603,7 @@ pub fn get_recent_browser_sessions(
     limit: i64,
 ) -> Result<Vec<crate::models::BrowserSession>> {
     let mut stmt = conn.prepare(
-        "SELECT id, browser_name, tab_url, host, title, started_at, ended_at, duration_seconds, locale, synced_at
+        "SELECT id, browser_name, tab_url, host, title, started_at, ended_at, duration_seconds, locale, synced_at, client_session_id
          FROM browser_sessions
          ORDER BY ended_at DESC, id DESC
          LIMIT ?1",
@@ -1611,6 +1611,7 @@ pub fn get_recent_browser_sessions(
     let rows = stmt.query_map(params![limit], |row| {
         Ok(crate::models::BrowserSession {
             id: row.get(0)?,
+            client_session_id: row.get(10)?,
             browser_name: row.get(1)?,
             tab_url: row.get(2)?,
             host: row.get(3)?,
@@ -2497,6 +2498,31 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         initialize(&conn).unwrap();
         conn
+    }
+
+    #[test]
+    fn recent_browser_sessions_preserve_client_session_ids() {
+        let conn = test_db();
+        let session = crate::models::BrowserSession {
+            id: None,
+            client_session_id: None,
+            browser_name: "Chrome".to_string(),
+            tab_url: "https://example.com/".to_string(),
+            host: "example.com".to_string(),
+            title: "Example".to_string(),
+            started_at: "2026-12-27T00:00:00".to_string(),
+            ended_at: "2026-12-27T00:01:00".to_string(),
+            duration_seconds: 60,
+            locale: "en".to_string(),
+            synced_at: "2026-12-27T00:01:00".to_string(),
+        };
+        insert_browser_session_with_client_id(&conn, &session, Some("stable-session-id")).unwrap();
+
+        let exported = get_recent_browser_sessions(&conn, 10).unwrap();
+        assert_eq!(exported[0].client_session_id.as_deref(), Some("stable-session-id"));
+        let restored: crate::models::BrowserSession =
+            serde_json::from_str(&serde_json::to_string(&exported[0]).unwrap()).unwrap();
+        assert_eq!(restored.client_session_id.as_deref(), Some("stable-session-id"));
     }
 
     /// Insert an app_usage segment whose activity starts at `first_seen`.

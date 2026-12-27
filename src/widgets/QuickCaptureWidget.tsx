@@ -28,19 +28,27 @@ export default function QuickCaptureWidget({ widgetId }: Props) {
 
   const resetSaved = useRef<ReturnType<typeof setTimeout> | null>(null);
   const submittingRef = useRef(false);
+  const widgetEnumerationRequest = useRef(0);
   useEffect(() => () => {
     if (resetSaved.current) clearTimeout(resetSaved.current);
   }, []);
 
-  useEffect(() => {
-    void api.getAllWidgets()
-      .then((widgets) => {
-        reconcileCapturedNoteTargets(
-          widgets.filter((widget) => widget.widget_type === "note").map((widget) => widget.id)
-        );
-      })
-      .catch((err: unknown) => console.error("Failed to enumerate note widgets for quick capture", err));
+  const enumerateNoteWidgets = useCallback(async () => {
+    const request = ++widgetEnumerationRequest.current;
+    const widgets = await api.getAllWidgets();
+    const noteWidgetIds = widgets
+      .filter((widget) => widget.widget_type === "note")
+      .map((widget) => widget.id);
+    if (request === widgetEnumerationRequest.current) {
+      reconcileCapturedNoteTargets(noteWidgetIds);
+    }
+    return noteWidgetIds;
   }, []);
+
+  useEffect(() => {
+    void enumerateNoteWidgets()
+      .catch((err: unknown) => console.error("Failed to enumerate note widgets for quick capture", err));
+  }, [enumerateNoteWidgets]);
 
   const flashSaved = useCallback(() => {
     setSaved(true);
@@ -64,9 +72,7 @@ export default function QuickCaptureWidget({ widgetId }: Props) {
       } else {
         let targets: string[] = [];
         try {
-          const widgets = await api.getAllWidgets();
-          targets = widgets.filter((widget) => widget.widget_type === "note").map((widget) => widget.id);
-          reconcileCapturedNoteTargets(targets);
+          targets = await enumerateNoteWidgets();
         } catch (err) {
           console.error("Failed to enumerate note widgets for quick capture", err);
         }
@@ -91,7 +97,7 @@ export default function QuickCaptureWidget({ widgetId }: Props) {
       submittingRef.current = false;
       setSubmitting(false);
     }
-  }, [mode, text, widgetId, flashSaved, client, t]);
+  }, [mode, text, widgetId, flashSaved, client, t, enumerateNoteWidgets]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {

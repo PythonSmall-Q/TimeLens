@@ -1142,9 +1142,9 @@ pub fn import_data_json(payload: String, db: State<DbState>) -> Result<(), Strin
     for session in bundle.browser_sessions {
         tx.execute(
             "INSERT INTO browser_sessions
-             (id, browser_name, tab_url, host, title, started_at, ended_at, duration_seconds, locale, synced_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-             ON CONFLICT(id) DO UPDATE SET
+             (id, browser_name, tab_url, host, title, started_at, ended_at, duration_seconds, locale, synced_at, client_session_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+             ON CONFLICT DO UPDATE SET
                browser_name = excluded.browser_name,
                tab_url = excluded.tab_url,
                host = excluded.host,
@@ -1153,7 +1153,8 @@ pub fn import_data_json(payload: String, db: State<DbState>) -> Result<(), Strin
                ended_at = excluded.ended_at,
                duration_seconds = excluded.duration_seconds,
                locale = excluded.locale,
-               synced_at = excluded.synced_at",
+               synced_at = excluded.synced_at,
+               client_session_id = COALESCE(excluded.client_session_id, browser_sessions.client_session_id)",
             params![
                 session.id,
                 session.browser_name,
@@ -1165,6 +1166,7 @@ pub fn import_data_json(payload: String, db: State<DbState>) -> Result<(), Strin
                 session.duration_seconds,
                 session.locale,
                 session.synced_at,
+                session.client_session_id,
             ],
         )
         .map_err(|e| e.to_string())?;

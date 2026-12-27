@@ -52,6 +52,9 @@ export function saveCapturedNote(content: string, targets: string[] = []): Captu
   };
   const key = `${CAPTURE_PREFIX}${note.id}`;
   const serialized = JSON.stringify(note);
+  if (serialized.length * 2 > MAX_CAPTURE_STORAGE_BYTES) {
+    throw new Error("Captured note exceeds the local recovery storage limit");
+  }
   const retained = existing.filter((entry) => localStorage.getItem(entry.key) !== null);
   let retainedBytes = retained.reduce((total, entry) => total + entry.raw.length * 2, 0);
   let retainedCount = retained.length;
@@ -63,9 +66,6 @@ export function saveCapturedNote(content: string, targets: string[] = []): Captu
     localStorage.removeItem(oldest.key);
     retainedBytes -= oldest.raw.length * 2;
     retainedCount -= 1;
-  }
-  if (serialized.length * 2 > MAX_CAPTURE_STORAGE_BYTES) {
-    throw new Error("Captured note exceeds the local recovery storage limit");
   }
   localStorage.setItem(key, serialized);
   return note;

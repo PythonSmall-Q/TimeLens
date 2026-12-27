@@ -246,6 +246,16 @@ describe("NoteWidget", () => {
     expect(readCapturedNotes()[0].targets).toEqual([]);
   });
 
+  it("does not evict saved captures when rejecting an oversized capture", () => {
+    saveCapturedNote("Keep this recovery copy");
+    expect(() => saveCapturedNote("x".repeat(1.1 * 1024 * 1024))).toThrow(
+      "Captured note exceeds the local recovery storage limit"
+    );
+    expect(readCapturedNotes()).toEqual([
+      expect.objectContaining({ content: "Keep this recovery copy" }),
+    ]);
+  });
+
   it("keeps a capture available if saving the imported note fails", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     saveCapturedNote("Keep this note");

@@ -1330,14 +1330,26 @@ fn relaunch_parent_pid(args: impl Iterator<Item = String>) -> Option<u32> {
 fn wait_for_process_exit(pid: u32) {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{
-        OpenProcess, WaitForSingleObject, INFINITE, PROCESS_SYNCHRONIZE,
+        OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
     };
 
     if let Ok(process) = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) } {
+        let started_waiting = std::time::Instant::now();
         unsafe {
-            let _ = WaitForSingleObject(process, INFINITE);
+            let _ = WaitForSingleObject(process, 30_000);
             let _ = CloseHandle(process);
         }
+        if started_waiting.elapsed() >= std::time::Duration::from_secs(30) {
+            log::warn!(
+                "Timed out waiting for parent process {} to exit; continuing startup with database retry handling",
+                pid
+            );
+        }
+    } else {
+        log::warn!(
+            "Could not open parent process {} during elevated restart; continuing startup with database retry handling",
+            pid
+        );
     }
 }
 

@@ -280,12 +280,12 @@
   },
   "visualStudio": {
     "navigation": "Navigation anpassen",
-    "navigationHint": "Seiten neu anordnen oder ausblenden; Einstellungen bleibt immer sichtbar. Dashboard-Inhalte lassen sich auf der Startseite anpassen.",
+    "navigationHint": "Seiten neu anordnen oder ausblenden; Einstellungen bleiben immer sichtbar. Dashboard-Inhalte lassen sich auf der Startseite anpassen.",
     "moveUp": "{{name}} nach oben verschieben",
     "moveDown": "{{name}} nach unten verschieben",
     "resetNavigation": "Navigation zurücksetzen",
     "title": "Visueller Stil",
-    "description": "Wähle einen Darstellungsstil und passe seine Farben an. Änderungen werden mit geöffneten Widget-Fenstern geteilt.",
+    "description": "Wählen Sie einen Darstellungsstil und passen Sie dessen Farben an. Änderungen werden mit geöffneten Widget-Fenstern geteilt.",
     "mode": "Darstellungsstil",
     "modes": {
       "classic": "Klassisch",

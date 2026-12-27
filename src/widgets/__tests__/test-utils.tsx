@@ -226,6 +226,7 @@ export function mockGatewayState(initialState: Record<string, string | null>) {
 export function resetWidgetMocks() {
   vi.clearAllMocks();
   mockWidgetGatewayRequest.mockReset();
+  mockGetAllWidgets.mockReset().mockResolvedValue([]);
   mockGetCurrentWebviewWindow.mockReturnValue({
     close: vi.fn(),
     isFocused: vi.fn().mockResolvedValue(true),

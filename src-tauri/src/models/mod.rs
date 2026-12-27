@@ -181,6 +181,8 @@ pub struct FocusRuleMatch {
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct BrowserSession {
     pub id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_session_id: Option<String>,
     pub browser_name: String,
     pub tab_url: String,
     pub host: String,

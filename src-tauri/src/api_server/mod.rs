@@ -521,6 +521,7 @@ async fn post_browser_session(
     let synced_at = chrono::Local::now().to_rfc3339();
     let session = BrowserSession {
         id: None,
+        client_session_id: None,
         browser_name: payload.browser_name.clone(),
         tab_url: payload.tab_url,
         host: payload.host,

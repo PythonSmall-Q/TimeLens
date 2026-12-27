@@ -70,7 +70,9 @@ describe("QuickCaptureWidget", () => {
 
   it("saves a recovery copy when note-widget enumeration fails", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
-    mockTauriApi.getAllWidgets.mockRejectedValue(new Error("widget list unavailable"));
+    mockTauriApi.getAllWidgets
+      .mockRejectedValueOnce(new Error("widget list unavailable"))
+      .mockRejectedValueOnce(new Error("widget list unavailable"));
     renderWithProviders(<QuickCaptureWidget widgetId="capture-test" />);
     await userEvent.click(screen.getByRole("button", { name: "Note" }));
     const input = screen.getByPlaceholderText("Jot a quick note…");
@@ -80,6 +82,30 @@ describe("QuickCaptureWidget", () => {
       expect.objectContaining({ content: "Keep this capture", targets: [] }),
     ]);
     error.mockRestore();
+  });
+
+  it("does not let stale mount enumeration overwrite capture targets", async () => {
+    let releaseMountEnumeration!: (widgets: Array<{ id: string; widget_type: string }>) => void;
+    const pendingMountEnumeration = new Promise<Array<{ id: string; widget_type: string }>>((resolve) => {
+      releaseMountEnumeration = resolve;
+    });
+    mockTauriApi.getAllWidgets
+      .mockReturnValueOnce(pendingMountEnumeration)
+      .mockResolvedValueOnce([{ id: "live-note", widget_type: "note" }]);
+    renderWithProviders(<QuickCaptureWidget widgetId="capture-test" />);
+    await waitFor(() => expect(mockTauriApi.getAllWidgets).toHaveBeenCalledTimes(1));
+
+    await userEvent.click(screen.getByRole("button", { name: "Note" }));
+    await userEvent.type(screen.getByPlaceholderText("Jot a quick note…"), "Targeted capture");
+    await userEvent.click(screen.getByRole("button", { name: "Save note" }));
+    await waitFor(() => expect(readCapturedNotes()).toEqual([
+      expect.objectContaining({ content: "Targeted capture", targets: ["live-note"] }),
+    ]));
+
+    releaseMountEnumeration([]);
+    await waitFor(() => expect(readCapturedNotes()).toEqual([
+      expect.objectContaining({ content: "Targeted capture", targets: ["live-note"] }),
+    ]));
   });
 
   it("does not leave a saved todo available for duplicate submission when notification fails", async () => {

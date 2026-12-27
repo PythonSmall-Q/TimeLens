@@ -878,9 +878,9 @@ fn apply_bundle(
     for session in bundle.browser_sessions {
         tx.execute(
             "INSERT INTO browser_sessions
-             (id, browser_name, tab_url, host, title, started_at, ended_at, duration_seconds, locale, synced_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-             ON CONFLICT(id) DO UPDATE SET
+             (id, browser_name, tab_url, host, title, started_at, ended_at, duration_seconds, locale, synced_at, client_session_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+             ON CONFLICT DO UPDATE SET
                browser_name = excluded.browser_name,
                tab_url = excluded.tab_url,
                host = excluded.host,
@@ -889,7 +889,8 @@ fn apply_bundle(
                ended_at = excluded.ended_at,
                duration_seconds = excluded.duration_seconds,
                locale = excluded.locale,
-               synced_at = excluded.synced_at",
+               synced_at = excluded.synced_at,
+               client_session_id = COALESCE(excluded.client_session_id, browser_sessions.client_session_id)",
             params![
                 session.id,
                 session.browser_name,
@@ -901,6 +902,7 @@ fn apply_bundle(
                 session.duration_seconds,
                 session.locale,
                 session.synced_at,
+                session.client_session_id,
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -2676,6 +2678,21 @@ mod tests {
         )
         .unwrap();
         db::insert_todo(&conn, "offline test todo", 0).unwrap();
+        let browser_session = BrowserSession {
+            id: None,
+            client_session_id: None,
+            browser_name: "Chrome".to_string(),
+            tab_url: "https://example.com/".to_string(),
+            host: "example.com".to_string(),
+            title: "Example".to_string(),
+            started_at: "2026-06-01T10:00:00".to_string(),
+            ended_at: "2026-06-01T10:01:00".to_string(),
+            duration_seconds: 60,
+            locale: "en".to_string(),
+            synced_at: "2026-06-01T10:01:00".to_string(),
+        };
+        db::insert_browser_session_with_client_id(&conn, &browser_session, Some("backup-session-id"))
+            .unwrap();
         drop(conn);
 
         let backup_path = temp_db_path("backup_roundtrip.timelens-backup");
@@ -2690,11 +2707,33 @@ mod tests {
 
         assert!(!manifest.checksum.is_empty());
 
-        let (read_manifest, _, _) = read_backup_package(backup_path.to_string_lossy().as_ref(), None).unwrap();
+        let (read_manifest, restored_bundle, _) =
+            read_backup_package(backup_path.to_string_lossy().as_ref(), None).unwrap();
         assert_eq!(read_manifest.version, "v2");
+        assert_eq!(
+            restored_bundle.browser_sessions[0].client_session_id.as_deref(),
+            Some("backup-session-id")
+        );
+
+        let restore_path = temp_db_path("backup_roundtrip_restore");
+        let _ = std::fs::remove_file(&restore_path);
+        let restore_conn = db::open(&restore_path).unwrap();
+        let tx = restore_conn.unchecked_transaction().unwrap();
+        apply_bundle(&tx, restored_bundle).unwrap();
+        tx.commit().unwrap();
+        let restored_session_id: String = restore_conn
+            .query_row(
+                "SELECT client_session_id FROM browser_sessions LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(restored_session_id, "backup-session-id");
+        drop(restore_conn);
 
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(&backup_path);
+        let _ = std::fs::remove_file(&restore_path);
     }
 
     #[test]
