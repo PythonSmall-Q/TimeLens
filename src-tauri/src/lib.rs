@@ -1396,22 +1396,34 @@ fn relaunch_parent_pid(args: impl Iterator<Item = String>) -> Option<u32> {
 fn wait_for_process_exit(pid: u32) -> Result<(), String> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{
-        OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+        OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE, WAIT_FAILED, WAIT_OBJECT_0,
+        WAIT_TIMEOUT,
     };
 
     if let Ok(process) = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) } {
         let started_waiting = std::time::Instant::now();
-        unsafe {
-            let _ = WaitForSingleObject(process, 30_000);
+        let wait_result = unsafe {
+            let wait_result = WaitForSingleObject(process, 30_000);
             let _ = CloseHandle(process);
-        }
-        if started_waiting.elapsed() >= std::time::Duration::from_secs(30) {
-            return Err(format!(
+            wait_result
+        };
+        match wait_result {
+            WAIT_OBJECT_0 => Ok(()),
+            WAIT_TIMEOUT => Err(format!(
                 "Timed out waiting for parent process {} to exit; continuing startup with database retry handling",
                 pid
-            ));
+            )),
+            WAIT_FAILED => Err(format!(
+                "Failed while waiting for parent process {} to exit (elapsed {:?}); continuing startup with database retry handling",
+                pid,
+                started_waiting.elapsed()
+            )),
+            other => Err(format!(
+                "Unexpected wait status {:?} while waiting for parent process {}; continuing startup with database retry handling",
+                other,
+                pid
+            )),
         }
-        Ok(())
     } else {
         Err(format!(
             "Could not open parent process {} during elevated restart; continuing startup with database retry handling",

@@ -1625,6 +1625,25 @@ pub fn upsert_browser_session_from_backup(
         if updated > 0 {
             return Ok(());
         }
+
+        conn.execute(
+            "INSERT INTO browser_sessions
+             (browser_name, tab_url, host, title, started_at, ended_at, duration_seconds, locale, synced_at, client_session_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                session.browser_name,
+                session.tab_url,
+                session.host,
+                session.title,
+                session.started_at,
+                session.ended_at,
+                session.duration_seconds,
+                session.locale,
+                session.synced_at,
+                client_session_id,
+            ],
+        )?;
+        return Ok(());
     }
 
     conn.execute(
@@ -2627,6 +2646,60 @@ mod tests {
                 (12, "session-b".to_string(), "Restored B".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn browser_session_backup_with_new_stable_id_does_not_reuse_numeric_id() {
+        let conn = test_db();
+        upsert_browser_session_from_backup(
+            &conn,
+            &crate::models::BrowserSession {
+                id: Some(11),
+                client_session_id: Some("session-a".to_string()),
+                browser_name: "Chrome".to_string(),
+                tab_url: "https://example.com/a".to_string(),
+                host: "example.com".to_string(),
+                title: "Original A".to_string(),
+                started_at: "2026-12-27T00:00:00".to_string(),
+                ended_at: "2026-12-27T00:01:00".to_string(),
+                duration_seconds: 60,
+                locale: "en".to_string(),
+                synced_at: "2026-12-27T00:01:00".to_string(),
+            },
+        )
+        .unwrap();
+
+        upsert_browser_session_from_backup(
+            &conn,
+            &crate::models::BrowserSession {
+                id: Some(11),
+                client_session_id: Some("session-new".to_string()),
+                browser_name: "Firefox".to_string(),
+                tab_url: "https://example.com/new".to_string(),
+                host: "example.com".to_string(),
+                title: "Restored New".to_string(),
+                started_at: "2026-12-27T01:00:00".to_string(),
+                ended_at: "2026-12-27T01:01:00".to_string(),
+                duration_seconds: 60,
+                locale: "en".to_string(),
+                synced_at: "2026-12-27T01:01:00".to_string(),
+            },
+        )
+        .unwrap();
+
+        let rows: Vec<(i64, String, String)> = {
+            let mut statement = conn
+                .prepare("SELECT id, client_session_id, title FROM browser_sessions ORDER BY id")
+                .unwrap();
+            statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        };
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().any(|(_, id, title)| id == "session-a" && title == "Original A"));
+        assert!(rows.iter().any(|(_, id, title)| id == "session-new" && title == "Restored New"));
     }
 
     /// Insert an app_usage segment whose activity starts at `first_seen`.
