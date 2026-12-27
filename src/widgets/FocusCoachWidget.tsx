@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { X, Play, Square, Target, Zap, AlertCircle } from "lucide-react";
@@ -40,19 +40,23 @@ export default function FocusCoachWidget({ widgetId }: Props) {
   const [now, setNow] = useState(new Date());
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const refreshSequence = useRef(0);
 
   const today = todayString();
 
   const refresh = useCallback(async () => {
+    const sequence = ++refreshSequence.current;
     try {
       const sessions = await client.query<FocusSession[]>("sessions", {
         start_at: `${today}T00:00:00`,
         end_at: `${today}T23:59:59`,
       });
+      if (sequence !== refreshSequence.current) return;
       setTodaySessions(sessions);
       setActiveSession(sessions.find((s) => !s.ended_at) ?? null);
       setError(null);
     } catch (err) {
+      if (sequence !== refreshSequence.current) return;
       const message = err instanceof Error ? err.message : String(err);
       setError(message);
     }
@@ -65,6 +69,7 @@ export default function FocusCoachWidget({ widgetId }: Props) {
     return () => {
       window.clearInterval(timer);
       window.clearInterval(refreshTimer);
+      refreshSequence.current += 1;
     };
   }, [refresh]);
 

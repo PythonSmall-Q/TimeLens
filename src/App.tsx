@@ -221,6 +221,12 @@ export default function App() {
       });
       root.style.setProperty("--glass-bg", `color-mix(in srgb, ${visualStyle.colors.surface} 82%, transparent)`);
       root.style.setProperty("--glass-light-bg", `color-mix(in srgb, ${visualStyle.colors.surfaceLight} 84%, transparent)`);
+    } else if (activePalette === "default") {
+      (Object.keys(COLOR_TOKENS) as ColorToken[]).forEach((token) => {
+        root.style.removeProperty(COLOR_TOKENS[token]);
+      });
+      root.style.removeProperty("--glass-bg");
+      root.style.removeProperty("--glass-light-bg");
     }
   }, [activePalette, skin, visualStyle]);
 

@@ -74,7 +74,7 @@ TimeLens is more than a desktop app — it's a screen-time platform with cross-t
 
 | Tool               | Version                                           |
 | ------------------ | ------------------------------------------------- |
-| Node.js            | ≥ 20.19 (≥ 22 for VS Code extension packaging)   |
+| Node.js            | ≥ 22.19                                          |
 | Rust               | ≥ 1.77                                           |
 | Tauri CLI          | 2.x (`cargo install tauri-cli --version "^2"`)  |
 | WebView2 (Windows) | Bundled with Windows 11 / downloadable for Win 10 |

@@ -129,6 +129,7 @@ export default function TimerWidget({ widgetId }: Props) {
     setCustomMin(minutes);
     setCustomInput(String(minutes));
     setRemaining(minutes * 60);
+    setNotification("");
     localStorage.setItem(`${widgetId}-timer-last-preset`, String(minutes));
   };
 
@@ -241,6 +242,7 @@ export default function TimerWidget({ widgetId }: Props) {
                 if (value.trim() !== "" && Number.isInteger(min) && min >= 1 && min <= 999) {
                   setCustomMin(min);
                   setRemaining(min * 60);
+                  setNotification("");
                   if (PRESETS.includes(min)) {
                     localStorage.setItem(`${widgetId}-timer-last-preset`, String(min));
                   }

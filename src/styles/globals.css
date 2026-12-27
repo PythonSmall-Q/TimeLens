@@ -220,7 +220,9 @@ html.compact-widgets .widget-root {
 }
 
 html[data-visual-style="gradient"] .app-shell::before,
-html[data-visual-style="flow"] .app-shell::before {
+html[data-visual-style="flow"] .app-shell::before,
+html[data-visual-style="gradient"] .widget-root::before,
+html[data-visual-style="flow"] .widget-root::before {
   content: "";
   position: absolute;
   z-index: -1;
@@ -231,7 +233,8 @@ html[data-visual-style="flow"] .app-shell::before {
   opacity: 0.22;
 }
 
-html[data-visual-style="flow"] .app-shell::before {
+html[data-visual-style="flow"] .app-shell::before,
+html[data-visual-style="flow"] .widget-root::before {
   animation: visual-flow 18s ease-in-out infinite alternate;
 }
 
@@ -241,7 +244,8 @@ html[data-visual-style="flow"] .app-shell::before {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html[data-visual-style="flow"] .app-shell::before { animation: none; }
+  html[data-visual-style="flow"] .app-shell::before,
+  html[data-visual-style="flow"] .widget-root::before { animation: none; }
 }
 
 .app-sidebar {
@@ -521,6 +525,8 @@ html[data-visual-style="flow"] .app-shell::before {
 
 /* ── Widget window chrome ──────────────────────────────────── */
 .widget-root {
+  position: relative;
+  isolation: isolate;
   background: transparent;
   width: 100%;
   height: 100%;

@@ -93,4 +93,17 @@ describe("TimerWidget", () => {
     expect(screen.getByText("01:00")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Pause" })).toBeInTheDocument();
   });
+
+  it("clears the completion message when a new duration is selected", () => {
+    vi.useFakeTimers();
+    renderWithProviders(<TimerWidget widgetId="timer-test" />);
+    fireEvent.click(screen.getByRole("button", { name: "Countdown" }));
+    fireEvent.change(screen.getByRole("spinbutton", { name: "min" }), { target: { value: "1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(screen.getByText("Time is up!")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "15m" }));
+    expect(screen.queryByText("Time is up!")).not.toBeInTheDocument();
+    expect(screen.getByText("15:00")).toBeInTheDocument();
+  });
 });

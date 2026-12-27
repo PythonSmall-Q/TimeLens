@@ -40,8 +40,20 @@ export function WidgetHealthWidget({ widgetId }: { widgetId: string }) {
   const { t } = useTranslation("widgets");
   const client = useWidgetClient({ widgetId, widgetType: "widget-health" });
   const [health, setHealth] = useState<WidgetRuntimeHealth | null>(null);
-  useEffect(() => { void client.query<WidgetRuntimeHealth | null>("health").then(setHealth).catch(() => setHealth(null)); }, [client, widgetId]);
-  return <div className="h-full p-4 space-y-3"><h2 className="text-sm font-semibold">{t("widgetHealth.title")}</h2><p className="text-xs text-text-muted">{t("widgetHealth.status")}: {health?.status ?? t("widgetHealth.unavailable")}</p><p className="text-xs text-text-muted">{t("widgetHealth.memory")}: {health ? `${health.memory_used_mb} MB` : "-"}</p><p className="text-xs text-text-muted">{t("widgetHealth.cpu")}: {health ? `${health.cpu_used_ms} ms` : "-"}</p></div>;
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    let disposed = false;
+    void client.query<WidgetRuntimeHealth | null>("health").then((result) => {
+      if (!disposed) setHealth(result);
+    }).catch(() => {
+      if (!disposed) setHealth(null);
+    }).finally(() => {
+      if (!disposed) setLoading(false);
+    });
+    return () => { disposed = true; };
+  }, [client, widgetId]);
+  const status = health?.status ?? (loading ? t("loading") : t("widgetHealth.unavailable"));
+  return <div className="h-full p-4 space-y-3"><h2 className="text-sm font-semibold">{t("widgetHealth.title")}</h2><p className="text-xs text-text-muted">{t("widgetHealth.status")}: {status}</p><p className="text-xs text-text-muted">{t("widgetHealth.memory")}: {health ? `${health.memory_used_mb} MB` : "-"}</p><p className="text-xs text-text-muted">{t("widgetHealth.cpu")}: {health ? `${health.cpu_used_ms} ms` : "-"}</p></div>;
 }
 
 export function FocusStreakWidget({ widgetId }: { widgetId: string }) {

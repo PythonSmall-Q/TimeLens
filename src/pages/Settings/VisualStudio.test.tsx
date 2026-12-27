@@ -24,7 +24,9 @@ describe("visual studio", () => {
   it("allows custom surface and text colors and resets them", () => {
     render(<VisualStudio />);
     fireEvent.click(screen.getByRole("button", { name: "visualStudio.modes.custom" }));
+    fireEvent.change(screen.getByLabelText("visualStudio.colors.surface"), { target: { value: "#654321" } });
     fireEvent.change(screen.getByLabelText("visualStudio.colors.textPrimary"), { target: { value: "#123456" } });
+    expect(useVisualStyleStore.getState().visualStyle.colors.surface).toBe("#654321");
     expect(useVisualStyleStore.getState().visualStyle.colors.textPrimary).toBe("#123456");
     fireEvent.click(screen.getByRole("button", { name: "visualStudio.reset" }));
     expect(useVisualStyleStore.getState().visualStyle).toEqual(DEFAULT_VISUAL_STYLE);
