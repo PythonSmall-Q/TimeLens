@@ -49,6 +49,15 @@ Run `npm run format` to auto-format TypeScript/JSON files.
 
 ---
 
+## Extension Releases
+
+The release workflow publishes each extension only when its version differs from
+the latest published package for that extension. Update the VS Code extension's
+`package.json` and lockfile, or the browser extension's `manifest.json`,
+`package.json`, and lockfile, when releasing a new extension package.
+
+---
+
 ## Adding a Language
 
 See [docs/ADD_LANGUAGE.md](docs/ADD_LANGUAGE.md).
