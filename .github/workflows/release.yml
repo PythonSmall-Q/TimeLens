@@ -276,41 +276,57 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: |
-            vscode-extension/package-lock.json
-            browser-extension/package-lock.json
+
+      - name: Check published extension versions
+        id: extensions
+        run: |
+          git show "$GITHUB_WORKFLOW_SHA:scripts/check-extension-release.mjs" > "$RUNNER_TEMP/check-extension-release.mjs"
+          node "$RUNNER_TEMP/check-extension-release.mjs"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install VS Code extension dependencies
+        if: steps.extensions.outputs.vscode == 'true'
         run: npm ci --prefix vscode-extension
 
       - name: Package VS Code extension
+        if: steps.extensions.outputs.vscode == 'true'
         run: npm run package --prefix vscode-extension
 
       - name: Install browser extension dependencies
+        if: steps.extensions.outputs.edge == 'true'
         run: npm ci --prefix browser-extension
 
       - name: Package Edge extension
+        if: steps.extensions.outputs.edge == 'true'
         run: npm run build:edge --prefix browser-extension
 
       - name: Prepare release packages
+        if: steps.extensions.outputs.vscode == 'true' || steps.extensions.outputs.edge == 'true'
         shell: bash
+        env:
+          PUBLISH_VSCODE: ${{ steps.extensions.outputs.vscode }}
+          PUBLISH_EDGE: ${{ steps.extensions.outputs.edge }}
+          RELEASE_VERSION: ${{ steps.release_tag.outputs.version }}
         run: |
           mkdir -p release-packages
-          VSIX="vscode-extension/timelens-vscode-extension-$(node -p "require('./vscode-extension/package.json').version").vsix"
-          EDGE_ZIP="$(find browser-extension/dist -maxdepth 1 -type f -name 'timelens-*-edge.zip' -print -quit)"
-          test -n "$VSIX" && test -n "$EDGE_ZIP"
-          test -f "$VSIX"
-          cp "$VSIX" "release-packages/TimeLens-${{ steps.release_tag.outputs.version }}-vscode.vsix"
-          cp "$EDGE_ZIP" "release-packages/TimeLens-${{ steps.release_tag.outputs.version }}-edge.zip"
+          if [ "$PUBLISH_VSCODE" = "true" ]; then
+            VSIX="vscode-extension/timelens-vscode-extension-$(node -p "require('./vscode-extension/package.json').version").vsix"
+            test -f "$VSIX"
+            cp "$VSIX" "release-packages/TimeLens-${RELEASE_VERSION}-vscode.vsix"
+          fi
+          if [ "$PUBLISH_EDGE" = "true" ]; then
+            EDGE_ZIP="browser-extension/dist/timelens-$(node -p "require('./browser-extension/manifest.json').version")-edge.zip"
+            test -f "$EDGE_ZIP"
+            cp "$EDGE_ZIP" "release-packages/TimeLens-${RELEASE_VERSION}-edge.zip"
+          fi
 
       - name: Upload packages to GitHub release
+        if: steps.extensions.outputs.vscode == 'true' || steps.extensions.outputs.edge == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.release_tag.outputs.tag }}
-          files: |
-            release-packages/TimeLens-${{ steps.release_tag.outputs.version }}-vscode.vsix
-            release-packages/TimeLens-${{ steps.release_tag.outputs.version }}-edge.zip
+          files: release-packages/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

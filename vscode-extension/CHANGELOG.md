@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- Refresh the VS Code extension package.
+
 ## 0.1.0
 
 - Initial VS Code extension implementation
