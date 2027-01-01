@@ -7,7 +7,7 @@ use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager, State};
-use zip::{write::FileOptions, CompressionMethod, ZipArchive, ZipWriter};
+use zip::{write::SimpleFileOptions, CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::commands::storage_cmd::DbState;
 use crate::db;
@@ -725,7 +725,7 @@ fn write_backup_package(
 ) -> Result<(), String> {
     let file = File::create(path).map_err(|e| e.to_string())?;
     let mut zip = ZipWriter::new(file);
-    let options = FileOptions::default().compression_method(CompressionMethod::Deflated);
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
 
     zip.start_file(BACKUP_MANIFEST_FILE, options)
         .map_err(|e| e.to_string())?;
@@ -2675,6 +2675,15 @@ mod tests {
         let manifest = build_manifest(&conn, &bundle, &payload_json, false);
         write_backup_package(backup_path.to_string_lossy().as_ref(), &manifest, &payload_json).unwrap();
         drop(conn);
+
+        let mut archive = ZipArchive::new(File::open(&backup_path).unwrap()).unwrap();
+        for name in [BACKUP_MANIFEST_FILE, BACKUP_PACKAGE_FILE] {
+            assert_eq!(
+                archive.by_name(name).unwrap().compression(),
+                CompressionMethod::Deflated
+            );
+        }
+        drop(archive);
 
         assert!(!manifest.checksum.is_empty());
 
