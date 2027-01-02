@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 export function latestAssets(releases) {
   const result = {};
-  const published = releases.filter((release) => !release.draft && release.published_at);
+  const published = releases.filter((release) => !release.draft && !release.prerelease && release.published_at);
   published.sort((a, b) => b.published_at.localeCompare(a.published_at));
   for (const release of published) {
     for (const asset of release.assets) {

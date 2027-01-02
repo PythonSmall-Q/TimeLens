@@ -9,7 +9,9 @@ use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager, State};
 use zip::{write::SimpleFileOptions, CompressionMethod, ZipArchive, ZipWriter};
 
-use crate::commands::storage_cmd::DbState;
+use crate::commands::storage_cmd::{
+    ensure_backup_overwrite_safe, has_peer_sync_state, is_peer_sync_setting, DbState,
+};
 use crate::db;
 use crate::db_encryption;
 use crate::models::{
@@ -83,6 +85,7 @@ struct BackupBundle {
     widget_configs: Vec<WidgetConfig>,
     ignored_apps: Vec<String>,
     app_settings: Vec<SettingEntry>,
+    peer_sync_data_omitted: bool,
     app_categories: Vec<AppCategoryRule>,
     usage_goals: Vec<UsageGoal>,
     focus_sessions: Vec<FocusSession>,
@@ -107,6 +110,7 @@ impl Default for BackupBundle {
             widget_configs: Vec::new(),
             ignored_apps: Vec::new(),
             app_settings: Vec::new(),
+            peer_sync_data_omitted: false,
             app_categories: Vec::new(),
             usage_goals: Vec::new(),
             focus_sessions: Vec::new(),
@@ -370,6 +374,9 @@ fn build_bundle(conn: &rusqlite::Connection) -> Result<BackupBundle, String> {
             .map_err(|e| e.to_string())?;
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?
+            .into_iter()
+            .filter(|setting| !is_peer_sync_setting(&setting.key))
+            .collect()
     };
 
     let usage_goals = {
@@ -609,6 +616,7 @@ fn build_bundle(conn: &rusqlite::Connection) -> Result<BackupBundle, String> {
         widget_configs,
         ignored_apps,
         app_settings,
+        peer_sync_data_omitted: has_peer_sync_state(conn)?,
         app_categories,
         usage_goals,
         focus_sessions,
@@ -656,7 +664,11 @@ fn build_manifest(
             vscode_sessions: bundle.vscode_sessions.len(),
             api_tokens: bundle.api_tokens.len(),
             api_client_allowlist: bundle.api_client_allowlist.len(),
-            layout_presets: bundle.layout_presets.get("presets").and_then(|v| v.as_array()).map_or(0, Vec::len),
+            layout_presets: bundle
+                .layout_presets
+                .get("presets")
+                .and_then(|v| v.as_array())
+                .map_or(0, Vec::len),
         },
         encrypted,
     }
@@ -800,6 +812,7 @@ fn supported_strategies() -> Vec<String> {
 }
 
 fn clear_all_user_data(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
+    ensure_backup_overwrite_safe(tx)?;
     for table in [
         "app_usage",
         "daily_app_usage",
@@ -829,12 +842,34 @@ fn clear_all_user_data(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
     Ok(())
 }
 
+fn backup_has_sync_context(
+    conn: &rusqlite::Connection,
+    bundle: &BackupBundle,
+) -> Result<bool, String> {
+    Ok(bundle.peer_sync_data_omitted
+        || bundle
+            .app_settings
+            .iter()
+            .any(|entry| is_peer_sync_setting(&entry.key))
+        || has_peer_sync_state(conn)?)
+}
+
 fn apply_bundle(
     tx: &rusqlite::Transaction<'_>,
     bundle: BackupBundle,
 ) -> Result<(usize, Vec<String>), String> {
     let mut imported_rows = 0usize;
     let mut warnings = Vec::new();
+    if backup_has_sync_context(tx, &bundle)? {
+        warnings.push("Imported usage is not added to peer sync event history; peer sync identity and event history are not restored.".to_string());
+    }
+    if bundle
+        .app_settings
+        .iter()
+        .any(|entry| is_peer_sync_setting(&entry.key))
+    {
+        warnings.push("Peer sync settings in this backup were ignored; identity and event history are not restored.".to_string());
+    }
 
     for row in bundle.app_usage {
         tx.execute(
@@ -928,6 +963,9 @@ fn apply_bundle(
     }
 
     for setting in bundle.app_settings {
+        if is_peer_sync_setting(&setting.key) {
+            continue;
+        }
         tx.execute(
             "INSERT INTO app_settings (key, value)
              VALUES (?1, ?2)
@@ -1461,7 +1499,11 @@ fn compute_backup_diff(
     let mut to_add = 0usize;
     let mut to_update = 0usize;
     let mut settings_conflicts = Vec::new();
-    for entry in &bundle.app_settings {
+    for entry in bundle
+        .app_settings
+        .iter()
+        .filter(|entry| !is_peer_sync_setting(&entry.key))
+    {
         match current_settings.get(&entry.key) {
             None => to_add += 1,
             Some(current_value) => {
@@ -1479,8 +1521,15 @@ fn compute_backup_diff(
     table_counts.insert(
         "app_settings".to_string(),
         TableDiffCounts {
-            backup_rows: bundle.app_settings.len(),
-            current_rows: current_settings.len(),
+            backup_rows: bundle
+                .app_settings
+                .iter()
+                .filter(|entry| !is_peer_sync_setting(&entry.key))
+                .count(),
+            current_rows: current_settings
+                .keys()
+                .filter(|key| !is_peer_sync_setting(key))
+                .count(),
             to_add,
             to_update,
             conflicts: to_update,
@@ -1505,6 +1554,16 @@ pub fn import_backup_v2_validate(
     let compatible =
         manifest.schema_version == current_schema || manifest.schema_version == "unknown";
     let mut warnings = Vec::new();
+    if backup_has_sync_context(&conn, &bundle)? {
+        warnings.push("Peer sync identity and event history are not included in this backup and will not be restored. Raw database copies require separate clone and rollback protection.".to_string());
+    }
+    if bundle
+        .app_settings
+        .iter()
+        .any(|entry| is_peer_sync_setting(&entry.key))
+    {
+        warnings.push("Peer sync settings in this backup will be ignored.".to_string());
+    }
     if manifest.schema_version != current_schema {
         warnings.push(format!(
             "backup schema {} does not match current schema {}",
@@ -1519,11 +1578,16 @@ pub fn import_backup_v2_validate(
     }
 
     let diff = compute_backup_diff(&conn, &bundle)?;
+    let mut strategies = supported_strategies();
+    if let Err(reason) = ensure_backup_overwrite_safe(&conn) {
+        strategies.retain(|strategy| strategy != "overwrite");
+        warnings.push(reason);
+    }
 
     Ok(BackupPreview {
         manifest,
         compatible,
-        supported_strategies: supported_strategies(),
+        supported_strategies: strategies,
         warnings,
         diff,
     })
@@ -1577,8 +1641,8 @@ pub fn import_backup_v2_apply(
                 crate::db::migrations::db_path_for_profile(&data_dir, &profile_id);
 
             {
-                let app_state_conn = db::migrations::open_app_state_db(&data_dir)
-                    .map_err(|e| e.to_string())?;
+                let app_state_conn =
+                    db::migrations::open_app_state_db(&data_dir).map_err(|e| e.to_string())?;
                 app_state_conn.execute(
                     "INSERT INTO profiles (id, name, is_default, created_at) VALUES (?1, ?2, 0, ?3)",
                     params![&profile_id, &profile_id, now_ts()],
@@ -1595,8 +1659,8 @@ pub fn import_backup_v2_apply(
             drop(profile_conn);
 
             {
-                let app_state_conn = db::migrations::open_app_state_db(&data_dir)
-                    .map_err(|e| e.to_string())?;
+                let app_state_conn =
+                    db::migrations::open_app_state_db(&data_dir).map_err(|e| e.to_string())?;
                 db::migrations::set_current_profile_id_in_app_state(&app_state_conn, &profile_id)
                     .map_err(|e| e.to_string())?;
             }
@@ -2461,8 +2525,7 @@ pub struct ProfileInfo {
 #[tauri::command]
 pub fn list_profiles(app: tauri::AppHandle) -> Result<Vec<ProfileInfo>, String> {
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    let conn = db::migrations::open_app_state_db(&data_dir)
-        .map_err(|e| e.to_string())?;
+    let conn = db::migrations::open_app_state_db(&data_dir).map_err(|e| e.to_string())?;
     let current = db::migrations::current_profile_id_from_app_state(&conn);
     let mut stmt = conn
         .prepare("SELECT id, name, is_default, created_at FROM profiles ORDER BY created_at")
@@ -2484,10 +2547,7 @@ pub fn list_profiles(app: tauri::AppHandle) -> Result<Vec<ProfileInfo>, String> 
 }
 
 #[tauri::command]
-pub fn create_profile(
-    name: String,
-    app: tauri::AppHandle,
-) -> Result<ProfileInfo, String> {
+pub fn create_profile(name: String, app: tauri::AppHandle) -> Result<ProfileInfo, String> {
     let id = name.trim().to_lowercase().replace(' ', "_");
     if id.is_empty() || id == "default" {
         return Err("Invalid profile id".to_string());
@@ -2495,8 +2555,7 @@ pub fn create_profile(
     let now = now_ts();
     {
         let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-        let conn = db::migrations::open_app_state_db(&data_dir)
-            .map_err(|e| e.to_string())?;
+        let conn = db::migrations::open_app_state_db(&data_dir).map_err(|e| e.to_string())?;
         conn.execute(
             "INSERT INTO profiles (id, name, is_default, created_at) VALUES (?1, ?2, 0, ?3)
              ON CONFLICT(id) DO UPDATE SET name = excluded.name",
@@ -2535,10 +2594,8 @@ pub fn detect_legacy_data(app: AppHandle) -> Result<LegacyDataInfo, String> {
         .map_err(|e| format!("Failed to open app state database: {}", e))?;
     let current_profile_id = db::migrations::current_profile_id_from_app_state(&app_state_conn);
 
-    let default_db = db::migrations::db_path_for_profile(
-        &data_dir,
-        db::migrations::DEFAULT_PROFILE_ID,
-    );
+    let default_db =
+        db::migrations::db_path_for_profile(&data_dir, db::migrations::DEFAULT_PROFILE_ID);
     let default_profile_empty = if default_db.exists() {
         match db::open(&default_db) {
             Ok(conn) => {
@@ -2571,28 +2628,21 @@ pub fn detect_legacy_data(app: AppHandle) -> Result<LegacyDataInfo, String> {
 #[tauri::command]
 pub fn import_legacy_data(app: AppHandle) -> Result<(), String> {
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    let conn = db::migrations::open_app_state_db(&data_dir)
-        .map_err(|e| e.to_string())?;
-    db::set_setting(&conn, crate::PENDING_LEGACY_IMPORT_KEY, "1")
-        .map_err(|e| e.to_string())?;
+    let conn = db::migrations::open_app_state_db(&data_dir).map_err(|e| e.to_string())?;
+    db::set_setting(&conn, crate::PENDING_LEGACY_IMPORT_KEY, "1").map_err(|e| e.to_string())?;
     log::info!("User requested legacy data import; restarting to apply");
     app.restart();
 }
 
-
 #[tauri::command]
-pub fn switch_profile(
-    profile_id: String,
-    app: tauri::AppHandle,
-) -> Result<(), String> {
+pub fn switch_profile(profile_id: String, app: tauri::AppHandle) -> Result<(), String> {
     if profile_id.trim().is_empty() {
         return Err("Profile id is required".to_string());
     }
     let profile_id = profile_id.trim().to_string();
 
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    let conn = db::migrations::open_app_state_db(&data_dir)
-        .map_err(|e| e.to_string())?;
+    let conn = db::migrations::open_app_state_db(&data_dir).map_err(|e| e.to_string())?;
     let exists: bool = conn
         .query_row(
             "SELECT 1 FROM profiles WHERE id = ?1",
@@ -2614,17 +2664,127 @@ pub fn switch_profile(
 #[tauri::command]
 pub fn get_current_profile(app: tauri::AppHandle) -> Result<String, String> {
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    let conn = db::migrations::open_app_state_db(&data_dir)
-        .map_err(|e| e.to_string())?;
+    let conn = db::migrations::open_app_state_db(&data_dir).map_err(|e| e.to_string())?;
     Ok(db::migrations::current_profile_id_from_app_state(&conn))
 }
-
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::db;
     use std::path::PathBuf;
+
+    #[test]
+    fn backup_omits_and_ignores_peer_sync_settings() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        db::initialize(&conn).unwrap();
+        db::set_setting(&conn, "peer_sync_device_id", "original").unwrap();
+        db::set_setting(&conn, "peer_sync_enabled", "true").unwrap();
+        db::set_setting(&conn, "theme", "dark").unwrap();
+
+        let mut bundle = build_bundle(&conn).unwrap();
+        assert!(bundle.peer_sync_data_omitted);
+        let serialized = serde_json::to_string(&bundle).unwrap();
+        let decoded: BackupBundle = serde_json::from_str(&serialized).unwrap();
+        assert!(decoded.peer_sync_data_omitted);
+        assert!(bundle
+            .app_settings
+            .iter()
+            .all(|setting| !is_peer_sync_setting(&setting.key)));
+        assert!(bundle
+            .app_settings
+            .iter()
+            .any(|setting| setting.key == "theme"));
+        bundle.app_settings.push(SettingEntry {
+            key: "peer_sync_device_id".into(),
+            value: "from-old-backup".into(),
+        });
+        bundle.app_settings.push(SettingEntry {
+            key: "peer_sync_enabled".into(),
+            value: "false".into(),
+        });
+        let tx = conn.unchecked_transaction().unwrap();
+        apply_bundle(&tx, bundle).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(
+            db::get_setting(&conn, "peer_sync_device_id")
+                .unwrap()
+                .as_deref(),
+            Some("original")
+        );
+        assert_eq!(
+            db::get_setting(&conn, "peer_sync_enabled")
+                .unwrap()
+                .as_deref(),
+            Some("true")
+        );
+
+        let fresh = rusqlite::Connection::open_in_memory().unwrap();
+        db::initialize(&fresh).unwrap();
+        let mut old_bundle = BackupBundle::default();
+        old_bundle.app_settings.push(SettingEntry {
+            key: "peer_sync_enabled".into(),
+            value: "true".into(),
+        });
+        let tx = fresh.unchecked_transaction().unwrap();
+        let (_, warnings) = apply_bundle(&tx, old_bundle).unwrap();
+        tx.commit().unwrap();
+        assert!(warnings
+            .iter()
+            .any(|warning| warning.contains("Peer sync settings")));
+        assert_eq!(db::get_setting(&fresh, "peer_sync_enabled").unwrap(), None);
+    }
+
+    #[test]
+    fn sync_backup_warnings_require_sync_context() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        db::initialize(&conn).unwrap();
+        let bundle = build_bundle(&conn).unwrap();
+        assert!(!bundle.peer_sync_data_omitted);
+        let old_bundle: BackupBundle = serde_json::from_str("{}").unwrap();
+        assert!(!old_bundle.peer_sync_data_omitted);
+        assert!(!backup_has_sync_context(&conn, &bundle).unwrap());
+        let tx = conn.unchecked_transaction().unwrap();
+        let (_, warnings) = apply_bundle(&tx, bundle).unwrap();
+        tx.commit().unwrap();
+        assert!(warnings.is_empty());
+
+        let mut bundle = BackupBundle::default();
+        bundle.peer_sync_data_omitted = true;
+        assert!(backup_has_sync_context(&conn, &bundle).unwrap());
+        let tx = conn.unchecked_transaction().unwrap();
+        let (_, warnings) = apply_bundle(&tx, bundle).unwrap();
+        tx.commit().unwrap();
+        assert!(warnings.iter().any(|warning| warning.contains("peer sync")));
+
+        db::set_setting(&conn, "peer_sync_enabled", "false").unwrap();
+        assert!(backup_has_sync_context(&conn, &BackupBundle::default()).unwrap());
+    }
+
+    #[test]
+    fn overwrite_rejects_sync_state_before_deleting_user_data() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        db::initialize(&conn).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE peer_sync_future_state (value TEXT);
+             INSERT INTO peer_sync_future_state VALUES ('preserve');
+             INSERT INTO todos (content, done, created_at, order_index) VALUES ('keep', 0, '2026-01-01', 0);",
+        ).unwrap();
+        let tx = conn.unchecked_transaction().unwrap();
+        assert!(clear_all_user_data(&tx)
+            .unwrap_err()
+            .contains("peer sync state"));
+        tx.commit().unwrap();
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM todos", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 1);
+        conn.execute("DELETE FROM peer_sync_future_state", [])
+            .unwrap();
+        assert!(ensure_backup_overwrite_safe(&conn).is_ok());
+        db::set_setting(&conn, "peer_sync_device_id", "id").unwrap();
+        assert!(ensure_backup_overwrite_safe(&conn).is_err());
+    }
 
     fn temp_db_path(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join("timelens_cmd_tests");
@@ -2662,8 +2822,12 @@ mod tests {
             locale: "en".to_string(),
             synced_at: "2026-06-01T10:01:00".to_string(),
         };
-        db::insert_browser_session_with_client_id(&conn, &browser_session, Some("backup-session-id"))
-            .unwrap();
+        db::insert_browser_session_with_client_id(
+            &conn,
+            &browser_session,
+            Some("backup-session-id"),
+        )
+        .unwrap();
         drop(conn);
 
         let backup_path = temp_db_path("backup_roundtrip.timelens-backup");
@@ -2673,7 +2837,12 @@ mod tests {
         let bundle = build_bundle(&conn).unwrap();
         let payload_json = bundle_to_json(&bundle).unwrap();
         let manifest = build_manifest(&conn, &bundle, &payload_json, false);
-        write_backup_package(backup_path.to_string_lossy().as_ref(), &manifest, &payload_json).unwrap();
+        write_backup_package(
+            backup_path.to_string_lossy().as_ref(),
+            &manifest,
+            &payload_json,
+        )
+        .unwrap();
         drop(conn);
 
         let mut archive = ZipArchive::new(File::open(&backup_path).unwrap()).unwrap();
@@ -2691,7 +2860,9 @@ mod tests {
             read_backup_package(backup_path.to_string_lossy().as_ref(), None).unwrap();
         assert_eq!(read_manifest.version, "v2");
         assert_eq!(
-            restored_bundle.browser_sessions[0].client_session_id.as_deref(),
+            restored_bundle.browser_sessions[0]
+                .client_session_id
+                .as_deref(),
             Some("backup-session-id")
         );
 

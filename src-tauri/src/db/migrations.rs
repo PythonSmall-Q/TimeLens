@@ -1226,6 +1226,36 @@ fn migration_015_browser_session_idempotency(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+fn migration_016_peer_sync(conn: &Connection) -> Result<()> {
+    crate::peer_sync::pairing::init(conn)
+        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+    crate::peer_sync::secrets::init(conn)
+        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+    crate::peer_sync::storage::init(conn)
+        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS peer_sync_devices (
+            device_id TEXT PRIMARY KEY,
+            device_name TEXT NOT NULL,
+            address TEXT NOT NULL DEFAULT '',
+            connected INTEGER NOT NULL DEFAULT 0,
+            last_sync_at TEXT,
+            updated_at TEXT NOT NULL
+         );",
+    )?;
+    Ok(())
+}
+
+fn migration_017_peer_sync_activity_dates(conn: &Connection) -> Result<()> {
+    crate::peer_sync::storage::init(conn)
+        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
+}
+
+fn migration_018_peer_sync_local_activity_rows(conn: &Connection) -> Result<()> {
+    crate::peer_sync::storage::init(conn)
+        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
+}
+
 /// The ordered list of all migrations.
 const MIGRATIONS: &[Migration] = &[
     Migration::new(1, "baseline_schema", migration_001_baseline),
@@ -1270,6 +1300,17 @@ const MIGRATIONS: &[Migration] = &[
         15,
         "browser_session_idempotency",
         migration_015_browser_session_idempotency,
+    ),
+    Migration::new(16, "peer_sync", migration_016_peer_sync),
+    Migration::new(
+        17,
+        "peer_sync_activity_dates",
+        migration_017_peer_sync_activity_dates,
+    ),
+    Migration::new(
+        18,
+        "peer_sync_local_activity_rows",
+        migration_018_peer_sync_local_activity_rows,
     ),
 ];
 
@@ -1524,6 +1565,40 @@ mod tests {
         let dir = std::env::temp_dir().join("timelens_migration_tests");
         std::fs::create_dir_all(&dir).unwrap();
         dir.join(format!("{}.db", name))
+    }
+
+    #[test]
+    fn upgrade_peer_sync_activity_dates_from_version_16_preserves_data() {
+        let conn = Connection::open_in_memory().unwrap();
+        initialize(&conn).unwrap();
+        conn.execute_batch(
+            "INSERT INTO peer_sync_devices (device_id, device_name, updated_at)
+             VALUES ('device-a', 'Device A', '2027-01-01T00:00:00');
+             DROP TABLE peer_sync_activity_dates;
+             PRAGMA user_version = 16;",
+        )
+        .unwrap();
+
+        initialize(&conn).unwrap();
+
+        let version: i64 = conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, latest_version());
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM peer_sync_activity_dates", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(count, 0);
+        let name: String = conn
+            .query_row(
+                "SELECT device_name FROM peer_sync_devices WHERE device_id = 'device-a'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(name, "Device A");
     }
 
     #[test]

@@ -2,6 +2,7 @@
   "appName": "时光透镜",
   "loading": "加载中…",
   "error": "出错了",
+  "monitorRecordingError": "无法完成使用时间记录：{{error}}",
   "retry": "重试",
   "close": "关闭",
   "save": "保存",

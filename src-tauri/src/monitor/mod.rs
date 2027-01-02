@@ -1,4 +1,5 @@
 use chrono::Local;
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
@@ -14,6 +15,188 @@ struct Segment {
     window_title: String,
     start: Instant,
     first_seen_at: String,
+    started_at_ms: i64,
+    utc_offset_seconds: i32,
+    sync_enabled: bool,
+}
+
+struct PendingSegment {
+    segment: Segment,
+    seconds: i64,
+    date: String,
+    last_seen_at: String,
+    ended_at_ms: i64,
+    end_utc_offset_seconds: i32,
+    next_app: Option<(String, String)>,
+}
+
+impl PendingSegment {
+    fn new(
+        segment: Segment,
+        now: chrono::DateTime<Local>,
+        next_app: Option<(String, String)>,
+    ) -> Self {
+        Self {
+            seconds: segment.start.elapsed().as_secs() as i64,
+            date: now.format("%Y-%m-%d").to_string(),
+            last_seen_at: now.format("%Y-%m-%dT%H:%M:%S").to_string(),
+            ended_at_ms: now.timestamp_millis(),
+            end_utc_offset_seconds: now.offset().local_minus_utc(),
+            segment,
+            next_app,
+        }
+    }
+
+    fn usage(&self) -> crate::peer_sync::capture::UsageSegment<'_> {
+        crate::peer_sync::capture::UsageSegment {
+            date: &self.date,
+            app_name: &self.segment.app_name,
+            exe_path: &self.segment.exe_path,
+            window_title: &self.segment.window_title,
+            seconds: self.seconds,
+            first_seen: &self.segment.first_seen_at,
+            last_seen: &self.last_seen_at,
+            started_at_ms: self.segment.started_at_ms,
+            ended_at_ms: self.ended_at_ms,
+            utc_offset_seconds: self.segment.utc_offset_seconds,
+            end_utc_offset_seconds: self.end_utc_offset_seconds,
+        }
+    }
+}
+
+fn new_segment(
+    app_name: String,
+    exe_path: String,
+    window_title: String,
+    now: chrono::DateTime<Local>,
+    sync_enabled: bool,
+) -> Segment {
+    Segment {
+        app_name,
+        exe_path,
+        window_title,
+        start: Instant::now(),
+        first_seen_at: now.format("%Y-%m-%dT%H:%M:%S").to_string(),
+        started_at_ms: now.timestamp_millis(),
+        utc_offset_seconds: now.offset().local_minus_utc(),
+        sync_enabled,
+    }
+}
+
+fn continuing_segment(
+    previous: &Segment,
+    app_name: String,
+    exe_path: String,
+    window_title: String,
+    now: chrono::DateTime<Local>,
+    seconds: i64,
+) -> Segment {
+    let elapsed = previous.start.elapsed();
+    let accounted = Duration::from_secs(seconds as u64);
+    let remainder = elapsed.saturating_sub(accounted);
+    let boundary = now - chrono::Duration::milliseconds(remainder.as_millis() as i64);
+    let mut next = new_segment(
+        app_name,
+        exe_path,
+        window_title,
+        boundary,
+        previous.sync_enabled,
+    );
+    next.start = previous.start + accounted;
+    next
+}
+
+fn flush_pending(
+    app_handle: &AppHandle,
+    db: &Arc<Mutex<rusqlite::Connection>>,
+    runtime: &Arc<Mutex<crate::peer_sync::runtime::Runtime>>,
+    status: &SharedMonitorStatus,
+    pending: &mut VecDeque<PendingSegment>,
+    last_error: &mut Option<String>,
+) {
+    use crate::peer_sync::capture::GuardedCaptureError;
+
+    while let Some(segment) = pending.front() {
+        let result = runtime
+            .lock()
+            .map_err(|_| GuardedCaptureError::NotCommitted("peer sync state mutex poisoned".into()))
+            .and_then(|mut runtime| {
+                runtime.record_local_segment(&segment.usage(), segment.segment.sync_enabled)
+            });
+        match result {
+            Ok(()) => {
+                if let Some((app_name, title)) = &segment.next_app {
+                    match db.lock() {
+                        Ok(conn) => {
+                            if let Err(error) = crate::db::update_derived_metrics_for_switch(
+                                &conn,
+                                Some(&segment.segment.app_name),
+                                Some(&segment.segment.window_title),
+                                app_name,
+                                title,
+                                &segment.last_seen_at,
+                            ) {
+                                log::warn!("Failed to update monitor metrics: {error}");
+                            }
+                        }
+                        Err(_) => {
+                            log::warn!("Monitor database mutex poisoned while updating metrics")
+                        }
+                    }
+                }
+                pending.pop_front();
+                if pending.is_empty() {
+                    let had_status_error = status
+                        .lock()
+                        .map(|mut status| status.recording_error.take().is_some())
+                        .unwrap_or(false);
+                    let had_error = last_error.take().is_some() || had_status_error;
+                    if had_error {
+                        let _ = app_handle.emit("monitor-recording-recovered", ());
+                    }
+                }
+            }
+            Err(error) => {
+                let committed = matches!(&error, GuardedCaptureError::Committed(_));
+                let message = error.to_string();
+                if let Ok(mut status) = status.lock() {
+                    status.recording_error = Some(message.clone());
+                }
+                if last_error.as_ref() != Some(&message) {
+                    log::error!("Monitor recording failed: {message}");
+                    let _ = app_handle.emit("monitor-recording-error", &message);
+                    *last_error = Some(message);
+                }
+                if committed {
+                    pending.pop_front();
+                }
+                break;
+            }
+        }
+    }
+}
+
+fn enqueue_segment(
+    app_handle: &AppHandle,
+    status: &SharedMonitorStatus,
+    pending: &mut VecDeque<PendingSegment>,
+    segment: PendingSegment,
+) -> bool {
+    const MAX_PENDING: usize = 1024;
+    pending.push_back(segment);
+    if pending.len() < MAX_PENDING {
+        return true;
+    }
+    if let Ok(mut status) = status.lock() {
+        status.active = false;
+        status.recording_error =
+            Some("monitoring paused because usage records could not be saved".into());
+    }
+    let message = "monitoring paused because usage records could not be saved";
+    log::error!("{message}");
+    let _ = app_handle.emit("monitor-recording-error", message);
+    let _ = app_handle.emit("monitoring-changed", false);
+    false
 }
 
 /// Shared state readable from Tauri commands.
@@ -23,6 +206,7 @@ pub struct MonitorStatus {
     pub current_app: String,
     pub current_exe_path: String,
     pub current_title: String,
+    pub recording_error: Option<String>,
 }
 
 pub type SharedMonitorStatus = Arc<Mutex<MonitorStatus>>;
@@ -413,12 +597,15 @@ fn get_idle_seconds() -> u64 {
 pub fn start_monitor_task(
     app_handle: AppHandle,
     db: Arc<Mutex<rusqlite::Connection>>,
+    peer_sync: Arc<Mutex<crate::peer_sync::runtime::Runtime>>,
     status: SharedMonitorStatus,
     interval_ms: u64,
     debounce_ms: u64,
 ) {
     tauri::async_runtime::spawn(async move {
         let mut current: Option<Segment> = None;
+        let mut pending = VecDeque::new();
+        let mut last_error = None;
         let mut ticker = interval(Duration::from_millis(interval_ms));
         ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
         let debounce = Duration::from_millis(debounce_ms);
@@ -438,14 +625,38 @@ pub fn start_monitor_task(
 
         loop {
             ticker.tick().await;
+            flush_pending(
+                &app_handle,
+                &db,
+                &peer_sync,
+                &status,
+                &mut pending,
+                &mut last_error,
+            );
 
             // Check if monitoring is paused
             let active = {
                 let s = status.lock().unwrap();
                 s.active
             };
+            if active && pending.len() >= 1024 {
+                if let Ok(mut status) = status.lock() {
+                    status.active = false;
+                }
+                let _ = app_handle.emit("monitoring-changed", false);
+                continue;
+            }
             if !active {
-                current = None;
+                if let Some(segment) = current.take() {
+                    if segment.start.elapsed() >= debounce {
+                        enqueue_segment(
+                            &app_handle,
+                            &status,
+                            &mut pending,
+                            PendingSegment::new(segment, Local::now(), None),
+                        );
+                    }
+                }
                 was_idle = false;
                 recent_switches.clear();
                 continue;
@@ -475,21 +686,12 @@ pub fn start_monitor_task(
                 if let Some(seg) = current.take() {
                     let elapsed = seg.start.elapsed();
                     if elapsed >= debounce {
-                        let seconds = elapsed.as_secs() as i64;
-                        let now_ts = Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
-                        let today = Local::now().format("%Y-%m-%d").to_string();
-                        if let Ok(conn) = db.lock() {
-                            let _ = crate::db::insert_app_usage(
-                                &conn,
-                                &today,
-                                &seg.app_name,
-                                &seg.exe_path,
-                                &seg.window_title,
-                                seconds,
-                                &seg.first_seen_at,
-                                &now_ts,
-                            );
-                        }
+                        enqueue_segment(
+                            &app_handle,
+                            &status,
+                            &mut pending,
+                            PendingSegment::new(seg, Local::now(), None),
+                        );
                     }
                 }
                 was_idle = true;
@@ -507,8 +709,17 @@ pub fn start_monitor_task(
                 );
             }
 
-            let now_ts = Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
-            let today = Local::now().format("%Y-%m-%d").to_string();
+            let now = Local::now();
+            let now_ts = now.format("%Y-%m-%dT%H:%M:%S").to_string();
+            let sync_enabled = match peer_sync.lock() {
+                Ok(runtime) => runtime.capture_enabled(),
+                Err(_) => {
+                    let message = "peer sync state mutex poisoned";
+                    log::error!("{message}");
+                    let _ = app_handle.emit("monitor-recording-error", message);
+                    continue;
+                }
+            };
 
             match get_foreground_window_info() {
                 None => {
@@ -544,47 +755,68 @@ pub fn start_monitor_task(
                     match &current {
                         None => {
                             // Start a new segment
-                            current = Some(Segment {
+                            current = Some(new_segment(
                                 app_name,
                                 exe_path,
                                 window_title,
-                                start: Instant::now(),
-                                first_seen_at: now_ts,
+                                now,
+                                sync_enabled,
+                            ));
+                        }
+                        Some(seg)
+                            if seg.app_name == app_name && seg.sync_enabled != sync_enabled =>
+                        {
+                            let queued = if seg.start.elapsed() >= debounce {
+                                enqueue_segment(
+                                    &app_handle,
+                                    &status,
+                                    &mut pending,
+                                    PendingSegment::new(seg.clone(), now, None),
+                                )
+                            } else {
+                                true
+                            };
+                            current = queued.then(|| {
+                                new_segment(app_name, exe_path, window_title, now, sync_enabled)
                             });
                         }
                         Some(seg) if seg.app_name == app_name => {
-                            // Same app – keep accumulating
+                            if seg.start.elapsed() >= Duration::from_secs(30) {
+                                let completed = PendingSegment::new(seg.clone(), now, None);
+                                let next = continuing_segment(
+                                    seg,
+                                    app_name,
+                                    exe_path,
+                                    window_title,
+                                    now,
+                                    completed.seconds,
+                                );
+                                let queued =
+                                    enqueue_segment(&app_handle, &status, &mut pending, completed);
+                                current = queued.then_some(next);
+                            }
                         }
                         Some(seg) => {
                             // App switched – flush segment if it lasted long enough
                             let elapsed = seg.start.elapsed();
+                            let mut queued = true;
                             if elapsed >= debounce {
-                                let seconds = elapsed.as_secs() as i64;
-                                if let Ok(conn) = db.lock() {
-                                    let _ = crate::db::insert_app_usage(
-                                        &conn,
-                                        &today,
-                                        &seg.app_name,
-                                        &seg.exe_path,
-                                        &seg.window_title,
-                                        seconds,
-                                        &seg.first_seen_at,
-                                        &now_ts,
-                                    );
-                                    let _ = crate::db::update_derived_metrics_for_switch(
-                                        &conn,
-                                        Some(&seg.app_name),
-                                        Some(&seg.window_title),
-                                        &app_name,
-                                        &window_title,
-                                        &now_ts,
-                                    );
-                                }
+                                queued = enqueue_segment(
+                                    &app_handle,
+                                    &status,
+                                    &mut pending,
+                                    PendingSegment::new(
+                                        seg.clone(),
+                                        now,
+                                        Some((app_name.clone(), window_title.clone())),
+                                    ),
+                                );
                             }
 
                             // Track recent switches for interruption signal
                             let now_instant = std::time::Instant::now();
-                            recent_switches.retain(|&t| now_instant.duration_since(t) <= interruption_window);
+                            recent_switches
+                                .retain(|&t| now_instant.duration_since(t) <= interruption_window);
                             recent_switches.push(now_instant);
                             if recent_switches.len() >= interruption_threshold {
                                 recent_switches.clear();
@@ -600,12 +832,8 @@ pub fn start_monitor_task(
                             }
 
                             // Start fresh segment
-                            current = Some(Segment {
-                                app_name,
-                                exe_path,
-                                window_title,
-                                start: Instant::now(),
-                                first_seen_at: now_ts,
+                            current = queued.then(|| {
+                                new_segment(app_name, exe_path, window_title, now, sync_enabled)
                             });
                         }
                     }

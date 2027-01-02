@@ -2,6 +2,7 @@
   "appName": "時光透鏡",
   "loading": "載入中…",
   "error": "發生錯誤",
+  "monitorRecordingError": "無法完成使用時間記錄：{{error}}",
   "retry": "重試",
   "close": "關閉",
   "save": "儲存",

@@ -2,6 +2,7 @@
   "appName": "TimeLens",
   "loading": "Loading…",
   "error": "Something went wrong",
+  "monitorRecordingError": "Usage recording could not be completed: {{error}}",
   "retry": "Retry",
   "close": "Close",
   "save": "Save",

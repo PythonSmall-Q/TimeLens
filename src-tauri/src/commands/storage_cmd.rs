@@ -17,6 +17,12 @@ use crate::models::{
 
 pub type DbState = Arc<Mutex<rusqlite::Connection>>;
 
+#[path = "backup_sync_guard.rs"]
+mod backup_sync_guard;
+pub(super) use backup_sync_guard::{
+    ensure_backup_overwrite_safe, has_peer_sync_state, is_peer_sync_setting,
+};
+
 #[cfg(target_os = "windows")]
 static RUNNING_EXE_CACHE: OnceLock<Mutex<Option<(Instant, Vec<ExecutableOption>)>>> =
     OnceLock::new();
@@ -409,17 +415,13 @@ pub fn get_quiet_hours(db: State<DbState>) -> Result<QuietHoursSettings, String>
 }
 
 #[tauri::command]
-pub fn set_quiet_hours(
-    settings: QuietHoursSettings,
-    db: State<DbState>,
-) -> Result<(), String> {
+pub fn set_quiet_hours(settings: QuietHoursSettings, db: State<DbState>) -> Result<(), String> {
     let conn = db.lock().map_err(|e| e.to_string())?;
     db::set_bool_setting(&conn, "notification_quiet_hours_enabled", settings.enabled)
         .map_err(|e| e.to_string())?;
     db::set_setting(&conn, "notification_quiet_start", &settings.start)
         .map_err(|e| e.to_string())?;
-    db::set_setting(&conn, "notification_quiet_end", &settings.end)
-        .map_err(|e| e.to_string())?;
+    db::set_setting(&conn, "notification_quiet_end", &settings.end).map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -667,7 +669,11 @@ pub fn add_todo(content: String, db: State<DbState>, app: AppHandle) -> Result<T
         .unwrap_or(-1);
     let id = db::insert_todo(&conn, &content, max_order + 1).map_err(|e| e.to_string())?;
     let now = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
-    crate::commands::widget_runtime_cmd::broadcast_widget_event(&app, "todo-changed", serde_json::json!({ "action": "add" }));
+    crate::commands::widget_runtime_cmd::broadcast_widget_event(
+        &app,
+        "todo-changed",
+        serde_json::json!({ "action": "add" }),
+    );
     Ok(TodoItem {
         id: Some(id),
         content,
@@ -681,7 +687,11 @@ pub fn add_todo(content: String, db: State<DbState>, app: AppHandle) -> Result<T
 pub fn toggle_todo(id: i64, db: State<DbState>, app: AppHandle) -> Result<(), String> {
     let conn = db.lock().map_err(|e| e.to_string())?;
     db::toggle_todo(&conn, id).map_err(|e| e.to_string())?;
-    crate::commands::widget_runtime_cmd::broadcast_widget_event(&app, "todo-changed", serde_json::json!({ "action": "toggle", "id": id }));
+    crate::commands::widget_runtime_cmd::broadcast_widget_event(
+        &app,
+        "todo-changed",
+        serde_json::json!({ "action": "toggle", "id": id }),
+    );
     Ok(())
 }
 
@@ -689,7 +699,11 @@ pub fn toggle_todo(id: i64, db: State<DbState>, app: AppHandle) -> Result<(), St
 pub fn delete_todo(id: i64, db: State<DbState>, app: AppHandle) -> Result<(), String> {
     let conn = db.lock().map_err(|e| e.to_string())?;
     db::delete_todo(&conn, id).map_err(|e| e.to_string())?;
-    crate::commands::widget_runtime_cmd::broadcast_widget_event(&app, "todo-changed", serde_json::json!({ "action": "delete", "id": id }));
+    crate::commands::widget_runtime_cmd::broadcast_widget_event(
+        &app,
+        "todo-changed",
+        serde_json::json!({ "action": "delete", "id": id }),
+    );
     Ok(())
 }
 
@@ -1081,6 +1095,9 @@ pub fn export_data_json(db: State<DbState>) -> Result<String, String> {
             .map_err(|e| e.to_string())?;
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?
+            .into_iter()
+            .filter(|setting| !is_peer_sync_setting(&setting.key))
+            .collect()
     };
 
     let bundle = ExportBundle {
@@ -1185,6 +1202,9 @@ pub fn import_data_json(payload: String, db: State<DbState>) -> Result<(), Strin
     }
 
     for setting in bundle.app_settings {
+        if is_peer_sync_setting(&setting.key) {
+            continue;
+        }
         tx.execute(
             "INSERT INTO app_settings (key, value)
              VALUES (?1, ?2)
@@ -1284,8 +1304,12 @@ mod tests {
         let db = test_db();
         let conn = db.lock().unwrap();
         let now = chrono::Local::now();
-        let start = (now - chrono::Duration::minutes(2)).format("%H:%M").to_string();
-        let end = (now + chrono::Duration::minutes(2)).format("%H:%M").to_string();
+        let start = (now - chrono::Duration::minutes(2))
+            .format("%H:%M")
+            .to_string();
+        let end = (now + chrono::Duration::minutes(2))
+            .format("%H:%M")
+            .to_string();
         let condition = serde_json::json!({ "start": start, "end": end });
         let rule = sample_rule("time_window", &condition.to_string(), "enter_focus");
         insert_rule(&conn, &rule);
@@ -1295,6 +1319,7 @@ mod tests {
             current_app: "SomeApp".to_string(),
             current_exe_path: "some.exe".to_string(),
             current_title: "Title".to_string(),
+            recording_error: None,
         };
 
         let matches = evaluate_focus_rules_inner(&conn, &status).unwrap();
@@ -1319,6 +1344,7 @@ mod tests {
             current_app: "App".to_string(),
             current_exe_path: "app.exe".to_string(),
             current_title: "Deep Focus Mode".to_string(),
+            recording_error: None,
         };
 
         let matches = evaluate_focus_rules_inner(&conn, &status).unwrap();
@@ -1339,6 +1365,7 @@ mod tests {
             current_app: "Visual Studio Code".to_string(),
             current_exe_path: "code.exe".to_string(),
             current_title: "src".to_string(),
+            recording_error: None,
         };
 
         let matches = evaluate_focus_rules_inner(&conn, &status).unwrap();
@@ -1350,8 +1377,12 @@ mod tests {
         let db = test_db();
         let conn = db.lock().unwrap();
         let now = chrono::Local::now();
-        let start = (now - chrono::Duration::minutes(2)).format("%H:%M").to_string();
-        let end = (now + chrono::Duration::minutes(2)).format("%H:%M").to_string();
+        let start = (now - chrono::Duration::minutes(2))
+            .format("%H:%M")
+            .to_string();
+        let end = (now + chrono::Duration::minutes(2))
+            .format("%H:%M")
+            .to_string();
         let condition = serde_json::json!({ "start": start, "end": end });
         let mut rule = sample_rule("time_window", &condition.to_string(), "enter_focus");
         rule.auto_start = false;
@@ -1362,6 +1393,7 @@ mod tests {
             current_app: "App".to_string(),
             current_exe_path: "app.exe".to_string(),
             current_title: "Title".to_string(),
+            recording_error: None,
         };
 
         let matches = evaluate_focus_rules_inner(&conn, &status).unwrap();
@@ -1385,6 +1417,7 @@ mod tests {
             current_app: "Slack".to_string(),
             current_exe_path: "slack.exe".to_string(),
             current_title: "chat".to_string(),
+            recording_error: None,
         };
 
         let matches = evaluate_focus_rules_inner(&conn, &status).unwrap();
@@ -1404,8 +1437,12 @@ mod tests {
         let db = test_db();
         let conn = db.lock().unwrap();
         let now = chrono::Local::now();
-        let start = (now - chrono::Duration::minutes(2)).format("%H:%M").to_string();
-        let end = (now + chrono::Duration::minutes(2)).format("%H:%M").to_string();
+        let start = (now - chrono::Duration::minutes(2))
+            .format("%H:%M")
+            .to_string();
+        let end = (now + chrono::Duration::minutes(2))
+            .format("%H:%M")
+            .to_string();
         let condition = serde_json::json!({ "start": start, "end": end });
         let mut rule = sample_rule("time_window", &condition.to_string(), "enter_focus");
         rule.quiet_hours_respect = true;
@@ -1420,6 +1457,7 @@ mod tests {
             current_app: "App".to_string(),
             current_exe_path: "app.exe".to_string(),
             current_title: "Title".to_string(),
+            recording_error: None,
         };
 
         let matches = evaluate_focus_rules_inner(&conn, &status).unwrap();
