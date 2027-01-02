@@ -1,6 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  PeerSyncStatus,
+  PeerSyncUsage,
+  PeerSyncDiscovery,
   AppUsageSummary,
   AppUsageComparison,
   AppCategoryRule,
@@ -74,6 +77,21 @@ import type {
   WidgetGatewayRequest,
   WidgetGatewayResponse,
 } from "@/types";
+
+export const peerSyncStatus = (): Promise<PeerSyncStatus> => invoke("peer_sync_status");
+export const peerSyncDiscover = (): Promise<PeerSyncDiscovery[]> => invoke("peer_sync_discover");
+export const peerSyncUsage = (date: string): Promise<PeerSyncUsage[]> => invoke("peer_sync_usage", { date });
+export const peerSyncUnlock = (password: string): Promise<void> => invoke("peer_sync_unlock", { password });
+export const peerSyncCreateAccount = (username: string, password: string, deviceName: string): Promise<void> =>
+  invoke("peer_sync_create_account", { username, password, deviceName });
+export const peerSyncEnable = (): Promise<void> => invoke("peer_sync_enable");
+export const peerSyncDisable = (): Promise<void> => invoke("peer_sync_disable");
+export const peerSyncConnect = (address: string, username: string, password: string): Promise<void> =>
+  invoke("peer_sync_connect", { address, username, password });
+export const peerSyncApprove = (requestId: string): Promise<void> => invoke("peer_sync_approve", { requestId });
+export const peerSyncReject = (requestId: string): Promise<void> => invoke("peer_sync_reject", { requestId });
+export const peerSyncRevoke = (deviceId: string): Promise<void> => invoke("peer_sync_revoke", { deviceId });
+export const peerSyncSyncNow = (): Promise<void> => invoke("peer_sync_sync_now");
 
 let localApiBaseUrl = "http://127.0.0.1:49152";
 let localApiBaseUrlPromise: Promise<string> | null = null;

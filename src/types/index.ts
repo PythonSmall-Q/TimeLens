@@ -1,4 +1,33 @@
 // Global type definitions shared across the app
+export interface PeerSyncStatus {
+  enabled: boolean;
+  locked: boolean;
+  account_name: string | null;
+  device_name: string | null;
+  device_id: string | null;
+  listen_address: string | null;
+  peers: Array<{ device_id: string; device_name: string; address: string; connected: boolean }>;
+  pending: Array<{
+    id: string;
+    device_name: string;
+    local_fingerprint: string;
+    remote_fingerprint: string;
+    expires_at: string;
+  }>;
+  error: string | null;
+}
+
+export interface PeerSyncDiscovery {
+  instance: string;
+  addresses: string[];
+}
+
+export interface PeerSyncUsage {
+  device_id: string;
+  device_name: string;
+  total_seconds: number;
+}
+
 export interface AppUsageSummary {
   app_name: string;
   exe_path: string;

@@ -5,6 +5,7 @@ pub mod db_encryption;
 pub mod llm;
 pub mod models;
 pub mod monitor;
+pub mod peer_sync;
 pub mod widget_gateway;
 pub mod widget_kernel;
 pub mod widget_registry;
