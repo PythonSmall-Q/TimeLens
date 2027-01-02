@@ -2,6 +2,7 @@
   "appName": "TimeLens",
   "loading": "로딩 중…",
   "error": "문제가 발생했습니다",
+  "monitorRecordingError": "Usage recording could not be completed: {{error}}",
   "retry": "다시 시도",
   "close": "닫기",
   "save": "저장",

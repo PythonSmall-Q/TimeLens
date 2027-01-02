@@ -12,7 +12,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use super::provenance::SignedChangeRecord;
 use super::storage::DeviceCursor;
 
-const VERSION: u32 = 1;
+const VERSION: u32 = 3;
 const MAX_FRAME_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_ORIGINS: usize = 1024;
 pub const MAX_BATCH: usize = 128;
@@ -21,8 +21,13 @@ const IO_TIMEOUT: Duration = Duration::from_secs(30);
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Message {
-    Request { cursors: Vec<DeviceCursor> },
-    Batch { changes: Vec<SignedChangeRecord> },
+    Request {
+        cursors: Vec<DeviceCursor>,
+        accepted_origins: Option<Vec<String>>,
+    },
+    Batch {
+        changes: Vec<SignedChangeRecord>,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -38,7 +43,14 @@ impl Envelope {
             return Err(invalid_data("unsupported synchronization protocol version"));
         }
         match &self.message {
-            Message::Request { cursors } if cursors.len() > MAX_ORIGINS => {
+            Message::Request {
+                cursors,
+                accepted_origins,
+            } if cursors.len() > MAX_ORIGINS
+                || accepted_origins
+                    .as_ref()
+                    .is_some_and(|origins| origins.len() > MAX_ORIGINS) =>
+            {
                 Err(invalid_data("too many synchronization origins"))
             }
             Message::Batch { changes } if changes.len() > MAX_BATCH => {
@@ -124,6 +136,7 @@ mod tests {
                 device_id: "device".into(),
                 contiguous_sequence: 42,
             }],
+            accepted_origins: None,
         };
         let (sent, received) = tokio::join!(
             write_message(&mut writer, message),
@@ -131,7 +144,7 @@ mod tests {
         );
         sent.unwrap();
         match received.unwrap() {
-            Message::Request { cursors } => {
+            Message::Request { cursors, .. } => {
                 assert_eq!(cursors[0].device_id, "device");
                 assert_eq!(cursors[0].contiguous_sequence, 42);
             }
@@ -189,7 +202,7 @@ mod tests {
     async fn rejects_truncated_and_invalid_messages() {
         for bytes in [
             b"not-json".as_slice(),
-            br#"{"version":2,"message":{"type":"request","cursors":[]}}"#.as_slice(),
+            br#"{"version":1,"message":{"type":"request","cursors":[]}}"#.as_slice(),
             br#"{"version":1,"message":{"type":"unknown"}}"#.as_slice(),
         ] {
             let (mut writer, mut reader) = duplex(1024);
@@ -220,10 +233,16 @@ mod tests {
             .collect();
         let (mut writer, _) = duplex(32);
         assert_eq!(
-            write_message(&mut writer, Message::Request { cursors })
-                .await
-                .unwrap_err()
-                .kind(),
+            write_message(
+                &mut writer,
+                Message::Request {
+                    cursors,
+                    accepted_origins: None
+                }
+            )
+            .await
+            .unwrap_err()
+            .kind(),
             io::ErrorKind::InvalidData
         );
     }
@@ -236,10 +255,16 @@ mod tests {
             contiguous_sequence: 0,
         }];
         assert_eq!(
-            write_message(&mut writer, Message::Request { cursors })
-                .await
-                .unwrap_err()
-                .kind(),
+            write_message(
+                &mut writer,
+                Message::Request {
+                    cursors,
+                    accepted_origins: None
+                }
+            )
+            .await
+            .unwrap_err()
+            .kind(),
             io::ErrorKind::InvalidData
         );
     }

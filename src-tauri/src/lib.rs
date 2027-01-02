@@ -653,6 +653,15 @@ pub fn run() {
             // Widget/main windows can start invoking commands immediately.
             app.manage(db_state.clone());
 
+            // Peer sync starts disabled and locked. It owns no listener or
+            // discovery daemon until both opt-in and identity unlock succeed.
+            let peer_sync_runtime: Arc<Mutex<peer_sync::runtime::Runtime>> =
+                Arc::new(Mutex::new(peer_sync::runtime::Runtime::new(
+                    db_state.clone(),
+                    app.path().app_local_data_dir()?.join("peer-sync-recovery"),
+                )));
+            app.manage(peer_sync_runtime.clone());
+
             // Sync OS-level autostart with the stored user preference. Re-installing the
             // app often clears the registry/launch-agent entry, so re-apply it here.
             {
@@ -777,6 +786,7 @@ pub fn run() {
                 current_app: String::new(),
                 current_exe_path: String::new(),
                 current_title: String::new(),
+                recording_error: None,
             }));
             app.manage(monitor_status.clone());
 
@@ -792,6 +802,7 @@ pub fn run() {
             monitor::start_monitor_task(
                 app.handle().clone(),
                 db_for_monitor,
+                peer_sync_runtime,
                 monitor_status.clone(),
                 1000,  // poll every 1 s
                 500,   // ignore segments shorter than 500 ms
@@ -1174,6 +1185,23 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            // Peer synchronization
+            peer_sync::runtime::peer_sync_status,
+            peer_sync::runtime::peer_sync_usage,
+            peer_sync::runtime::peer_sync_create_account,
+            peer_sync::runtime::peer_sync_unlock,
+            peer_sync::runtime::peer_sync_rotate_certificate,
+            peer_sync::runtime::peer_sync_enable,
+            peer_sync::runtime::peer_sync_disable,
+            peer_sync::runtime::peer_sync_connect,
+            peer_sync::runtime::peer_sync_approve,
+            peer_sync::runtime::peer_sync_reject,
+            peer_sync::runtime::peer_sync_revoke,
+            peer_sync::runtime::peer_sync_sync_now,
+            peer_sync::runtime::peer_sync_delete_local_activity,
+            peer_sync::runtime::peer_sync_local_activities,
+            peer_sync::runtime::peer_sync_backfill,
+            peer_sync::runtime::peer_sync_discover,
             // Monitor
             commands::get_monitor_status,
             commands::set_monitoring_active,

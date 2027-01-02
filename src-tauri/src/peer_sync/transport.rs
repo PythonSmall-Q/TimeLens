@@ -15,9 +15,9 @@ use rcgen::{
     KeyPair, KeyUsagePurpose,
 };
 use rustls::{
-    client::Resumption,
-    pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName},
-    server::WebPkiClientVerifier,
+    client::{verify_server_cert_signed_by_trust_anchor, verify_server_name, Resumption},
+    pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime},
+    server::{ParsedCertificate, WebPkiClientVerifier},
     ClientConfig, RootCertStore, ServerConfig,
 };
 use time::{Duration, OffsetDateTime};
@@ -32,13 +32,23 @@ fn invalid_data(error: impl std::fmt::Display) -> io::Error {
 
 /// A device's public certificates and private leaf key, all encoded as DER.
 ///
-/// The CA key is discarded after issuance. Expired or replaced certificates
-/// therefore require generating a new identity and reapproving it on each peer.
+/// The CA key is discarded after issuance. Replacements require confirmation
+/// of the new certificate on each peer.
 /// Store the private key only in protected local storage, never unencrypted.
 pub struct DeviceIdentity {
     ca: CertificateDer<'static>,
     certificate: CertificateDer<'static>,
     private_key: PrivatePkcs8KeyDer<'static>,
+}
+
+impl Clone for DeviceIdentity {
+    fn clone(&self) -> Self {
+        Self {
+            ca: self.ca.clone(),
+            certificate: self.certificate.clone(),
+            private_key: self.private_key.clone_key(),
+        }
+    }
 }
 
 impl DeviceIdentity {
@@ -102,6 +112,39 @@ impl DeviceIdentity {
             ca: self.ca.clone(),
             certificate: self.certificate.clone(),
         }
+    }
+
+    /// Indicates that the certificate is invalid or will expire within 30 days.
+    pub fn needs_rotation(&self) -> io::Result<bool> {
+        let mut roots = RootCertStore::empty();
+        if roots.add(self.ca.clone()).is_err() {
+            return Ok(true);
+        }
+        let certificate = match ParsedCertificate::try_from(&self.certificate) {
+            Ok(certificate) => certificate,
+            Err(_) => return Ok(true),
+        };
+        let name = ServerName::try_from(SERVER_NAME).map_err(invalid_data)?;
+        if verify_server_name(&certificate, &name).is_err() {
+            return Ok(true);
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(invalid_data)?;
+        let future = now
+            .checked_add(std::time::Duration::from_secs(30 * 24 * 60 * 60))
+            .ok_or_else(|| invalid_data("system time is out of range"))?;
+        let provider = rustls::crypto::ring::default_provider();
+        Ok([now, future].iter().any(|at| {
+            verify_server_cert_signed_by_trust_anchor(
+                &certificate,
+                &roots,
+                &[],
+                UnixTime::since_unix_epoch(*at),
+                provider.signature_verification_algorithms.all,
+            )
+            .is_err()
+        }))
     }
 
     fn key(&self) -> PrivateKeyDer<'static> {

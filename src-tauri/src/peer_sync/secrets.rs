@@ -176,8 +176,7 @@ pub fn create(conn: &Connection, password: &str) -> Result<UnlockedIdentity, Sec
     Ok(UnlockedIdentity { tls, signing_key })
 }
 
-/// Unlocks the device identity; wrong passwords and modified ciphertext fail closed.
-pub fn unlock(conn: &Connection, password: &str) -> Result<UnlockedIdentity, SecretsError> {
+fn open_payload(conn: &Connection, password: &str) -> Result<IdentityPayload, SecretsError> {
     let row: Option<(i64, Vec<u8>, Vec<u8>, Vec<u8>)> = conn
         .query_row(
             "SELECT version, salt, nonce, ciphertext FROM peer_sync_identity WHERE id = 1",
@@ -206,8 +205,10 @@ pub fn unlock(conn: &Connection, password: &str) -> Result<UnlockedIdentity, Sec
             )
             .map_err(|_| SecretsError::InvalidCredentials)?,
     );
-    let payload: IdentityPayload =
-        serde_json::from_slice(&plaintext).map_err(|_| SecretsError::CorruptIdentity)?;
+    serde_json::from_slice(&plaintext).map_err(|_| SecretsError::CorruptIdentity)
+}
+
+fn identity_from_payload(payload: &IdentityPayload) -> Result<UnlockedIdentity, SecretsError> {
     let signing_key = Ed25519KeyPair::from_pkcs8(&payload.signing_key)
         .map_err(|_| SecretsError::CorruptIdentity)?;
     let tls = DeviceIdentity::from_der(
@@ -216,6 +217,39 @@ pub fn unlock(conn: &Connection, password: &str) -> Result<UnlockedIdentity, Sec
         payload.tls_key.clone(),
     );
     Ok(UnlockedIdentity { tls, signing_key })
+}
+
+/// Unlocks the device identity; wrong passwords and modified ciphertext fail closed.
+pub fn unlock(conn: &Connection, password: &str) -> Result<UnlockedIdentity, SecretsError> {
+    identity_from_payload(&open_payload(conn, password)?)
+}
+
+/// Replaces the TLS certificate and key without changing the event-signing identity.
+/// The caller must stop active connections and serialize identity changes.
+pub fn rotate_tls(
+    conn: &Connection,
+    password: &str,
+    expected_device_id: &str,
+) -> Result<UnlockedIdentity, SecretsError> {
+    let mut payload = open_payload(conn, password)?;
+    if identity_from_payload(&payload)?.device_id()? != expected_device_id {
+        return Err(SecretsError::CorruptIdentity);
+    }
+    let tls = DeviceIdentity::generate().map_err(|_| SecretsError::Crypto)?;
+    payload.ca = tls.ca_der().to_vec();
+    payload.certificate = tls.certificate_der().to_vec();
+    payload.tls_key.zeroize();
+    payload.tls_key = tls.private_key_der().to_vec();
+    let updated_identity = identity_from_payload(&payload)?;
+    let (salt, nonce, ciphertext) = seal(&payload, password)?;
+    let updated = conn.execute(
+        "UPDATE peer_sync_identity SET salt = ?1, nonce = ?2, ciphertext = ?3 WHERE id = 1",
+        params![salt, nonce, ciphertext],
+    )?;
+    if updated != 1 {
+        return Err(SecretsError::MissingIdentity);
+    }
+    Ok(updated_identity)
 }
 
 #[cfg(test)]

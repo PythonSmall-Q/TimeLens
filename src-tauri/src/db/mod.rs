@@ -119,6 +119,7 @@ pub fn insert_app_usage(
             last_seen
         ],
     )?;
+    let usage_row_id = conn.last_insert_rowid();
     conn.execute(
         "INSERT INTO daily_app_usage (date, app_name, exe_path, total_seconds, first_seen_at, last_seen_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -128,7 +129,7 @@ pub fn insert_app_usage(
             last_seen_at = MAX(last_seen_at, excluded.last_seen_at)",
         params![date, app_name, exe_path, seconds, first_seen, last_seen],
     )?;
-    Ok(conn.last_insert_rowid())
+    Ok(usage_row_id)
 }
 
 // ── Derived metrics ───────────────────────────────────────────

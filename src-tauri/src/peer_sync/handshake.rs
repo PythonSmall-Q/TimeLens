@@ -11,7 +11,11 @@
 //! but callers must separately decide whether to persist trust, authenticate the
 //! account, enforce membership and revocation, and authorize forwarded records.
 
-use std::{future::Future, io, time::Duration};
+use std::{
+    future::Future,
+    io,
+    time::{Duration, Instant},
+};
 
 use ring::{
     rand::{SecureRandom, SystemRandom},
@@ -24,7 +28,7 @@ use tokio_rustls::TlsStream;
 
 use super::{provenance, transport};
 
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
 const MAX_CERT_BYTES: usize = 16 * 1024;
 const MAX_IDENTITY_FRAME: usize = 144 * 1024;
 const MAX_DURATION: Duration = Duration::from_secs(120);
@@ -52,8 +56,10 @@ impl PublicIdentity {
     }
 
     fn validate(&self) -> io::Result<()> {
-        if self.version != VERSION
-            || self.tls_ca_der.is_empty()
+        if self.version != VERSION {
+            return Err(invalid("unsupported peer handshake protocol version"));
+        }
+        if self.tls_ca_der.is_empty()
             || self.tls_ca_der.len() > MAX_CERT_BYTES
             || self.tls_leaf_der.is_empty()
             || self.tls_leaf_der.len() > MAX_CERT_BYTES
@@ -109,6 +115,10 @@ pub struct IdentityFingerprints {
 pub struct ConfirmationRequest {
     pub local: IdentityFingerprints,
     pub remote: IdentityFingerprints,
+    /// Unauthenticated public identity corresponding to `remote`. The caller
+    /// must not trust it until the handshake completes successfully.
+    pub remote_identity: PublicIdentity,
+    pub deadline: Instant,
 }
 
 /// A mutually authenticated stream and its proven immediate peer.
@@ -261,6 +271,7 @@ async fn run<S, F, Fut>(
     identity: &transport::DeviceIdentity,
     origin_key: &Ed25519KeyPair,
     confirm: F,
+    deadline: Instant,
 ) -> io::Result<AuthenticatedConnection<S>>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -288,6 +299,8 @@ where
     let request = ConfirmationRequest {
         local: local.fingerprints(),
         remote: remote.fingerprints(),
+        remote_identity: remote.clone(),
+        deadline,
     };
     if !confirm(request).await {
         return Err(denied("local identity comparison was not approved"));
@@ -320,9 +333,15 @@ where
     if deadline.is_zero() || deadline > MAX_DURATION {
         return Err(invalid("invalid handshake timeout"));
     }
-    tokio::time::timeout(deadline, run(stream, role, identity, origin_key, confirm))
-        .await
-        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "handshake timed out"))?
+    let expires = Instant::now()
+        .checked_add(deadline)
+        .ok_or_else(|| invalid("invalid handshake timeout"))?;
+    tokio::time::timeout(
+        deadline,
+        run(stream, role, identity, origin_key, confirm, expires),
+    )
+    .await
+    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "handshake timed out"))?
 }
 
 /// Initiates the exchange on an existing stream; no listener is opened.
@@ -412,6 +431,7 @@ mod tests {
                 &alice_key,
                 Duration::from_secs(10),
                 |request| async move {
+                    assert_eq!(request.remote_identity.fingerprints(), request.remote);
                     request.local == alice_fingerprint && request.remote == bob_fingerprint
                 }
             ),

@@ -2,19 +2,29 @@
 export interface PeerSyncStatus {
   enabled: boolean;
   locked: boolean;
+  discovery_only?: boolean;
   account_name: string | null;
   device_name: string | null;
   device_id: string | null;
   listen_address: string | null;
   peers: Array<{ device_id: string; device_name: string; address: string; connected: boolean }>;
+  invalid_peer_count?: number;
+  invalid_address_count?: number;
+  certificate_needs_rotation?: boolean;
   pending: Array<{
     id: string;
     device_name: string;
-    local_fingerprint: string;
-    remote_fingerprint: string;
+    local_fingerprints?: PeerSyncFingerprints | null;
+    remote_fingerprints?: PeerSyncFingerprints | null;
     expires_at: string;
   }>;
   error: string | null;
+}
+
+export interface PeerSyncFingerprints {
+  ca: string;
+  leaf: string;
+  origin: string;
 }
 
 export interface PeerSyncDiscovery {
@@ -26,6 +36,28 @@ export interface PeerSyncUsage {
   device_id: string;
   device_name: string;
   total_seconds: number;
+  apps?: Array<{ app_id: string; total_seconds: number }>;
+  last_sync_at?: string | null;
+  connected?: boolean;
+}
+
+export interface PeerSyncLocalActivityPage {
+  items: Array<{
+    sequence: string;
+    app_name: string;
+    started_at_ms: number;
+    duration_seconds: number;
+  }>;
+  next_cursor: string | null;
+}
+
+export interface PeerSyncBackfillReport {
+  added: number;
+  already_mapped: number;
+  ambiguous: number;
+  remaining: number;
+  unrepresented_seconds: number;
+  summary_mismatch: boolean;
 }
 
 export interface AppUsageSummary {
@@ -392,6 +424,7 @@ export interface MonitorStatus {
   current_app: string;
   current_exe_path: string;
   current_title: string;
+  recording_error?: string | null;
 }
 
 export interface ActiveWindowInfo {

@@ -12,7 +12,8 @@
 //! serialization of the complete `ChangeRecord`. This schema contains only
 //! ordered struct fields, enum variants, strings, and integers, with no maps or
 //! floating-point values. The schema and its JSON encoding are protocol inputs:
-//! changes require a new version and an explicit compatibility strategy.
+//! dated activity records use a distinct version 2 domain. Existing version 1
+//! records retain their original encoding and remain verifiable.
 //! Untrusted input must be size-limited before deserialization.
 
 use std::fmt;
@@ -24,6 +25,7 @@ use sha2::{Digest, Sha256};
 use super::storage::{ActivityPayload, Change, ChangeRecord, EventKey};
 
 const DOMAIN_V1: &[u8] = b"TimeLens peer sync change provenance v1\0";
+const DOMAIN_V2: &[u8] = b"TimeLens peer sync change provenance v2\0";
 const ID_PREFIX: &str = "ed25519-sha256:";
 const PUBLIC_KEY_LEN: usize = 32;
 const SIGNATURE_LEN: usize = 64;
@@ -78,7 +80,7 @@ fn signing_bytes(record: &ChangeRecord) -> Result<Vec<u8>, ProvenanceError> {
         sequence: _,
         change,
     } = record;
-    match change {
+    let domain = match change {
         Change::ActivityCreated {
             payload:
                 ActivityPayload {
@@ -86,18 +88,28 @@ fn signing_bytes(record: &ChangeRecord) -> Result<Vec<u8>, ProvenanceError> {
                     started_at_ms: _,
                     duration_seconds: _,
                 },
-        } => {}
+        } => DOMAIN_V1,
+        Change::ActivityCreatedOnDate {
+            payload:
+                ActivityPayload {
+                    app_id: _,
+                    started_at_ms: _,
+                    duration_seconds: _,
+                },
+            local_date: _,
+            utc_offset_seconds: _,
+        } => DOMAIN_V2,
         Change::ActivityDeleted {
             target:
                 EventKey {
                     device_id: _,
                     sequence: _,
                 },
-        } => {}
-    }
+        } => DOMAIN_V1,
+    };
     let json = serde_json::to_vec(record).map_err(ProvenanceError::Serialization)?;
-    let mut message = Vec::with_capacity(DOMAIN_V1.len() + json.len());
-    message.extend_from_slice(DOMAIN_V1);
+    let mut message = Vec::with_capacity(domain.len() + json.len());
+    message.extend_from_slice(domain);
     message.extend_from_slice(&json);
     Ok(message)
 }

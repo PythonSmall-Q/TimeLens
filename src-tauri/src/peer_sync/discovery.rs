@@ -96,21 +96,7 @@ impl Discovery {
                         .filter_map(|address| candidate_address(address, info.port))
                         .take(MAX_ADDRESSES)
                         .collect();
-                    if addresses.is_empty() {
-                        continue;
-                    }
-                    if !self.candidates.contains_key(&info.fullname)
-                        && self.candidates.len() >= MAX_PEERS
-                    {
-                        return Err("too many LAN discovery results".into());
-                    }
-                    self.candidates.insert(
-                        info.fullname.clone(),
-                        DiscoveryCandidate {
-                            instance: info.fullname,
-                            addresses: addresses.into_iter().collect(),
-                        },
-                    );
+                    Self::update_candidate(&mut self.candidates, info.fullname, addresses)?;
                 }
                 ServiceEvent::ServiceRemoved(_, fullname) => {
                     self.candidates.remove(&fullname);
@@ -119,6 +105,28 @@ impl Discovery {
             }
         }
         Ok(self.candidates.values().cloned().collect())
+    }
+
+    fn update_candidate(
+        candidates: &mut BTreeMap<String, DiscoveryCandidate>,
+        instance: String,
+        addresses: BTreeSet<String>,
+    ) -> Result<(), String> {
+        if addresses.is_empty() {
+            candidates.remove(&instance);
+            return Ok(());
+        }
+        if !candidates.contains_key(&instance) && candidates.len() >= MAX_PEERS {
+            return Err("too many LAN discovery results".into());
+        }
+        candidates.insert(
+            instance.clone(),
+            DiscoveryCandidate {
+                instance,
+                addresses: addresses.into_iter().collect(),
+            },
+        );
+        Ok(())
     }
 
     pub fn stop(mut self) -> Result<(), String> {
@@ -190,5 +198,54 @@ mod tests {
             candidate_address(&parse("fd00::1"), 1234).as_deref(),
             Some("[fd00::1]:1234")
         );
+    }
+
+    #[test]
+    fn address_change_replaces_only_the_untrusted_hint() {
+        let mut candidates = BTreeMap::new();
+        let instance = "device._timelens._tcp.local.".to_string();
+        Discovery::update_candidate(
+            &mut candidates,
+            instance.clone(),
+            ["192.168.1.2:45123".to_string()].into_iter().collect(),
+        )
+        .unwrap();
+        Discovery::update_candidate(
+            &mut candidates,
+            instance.clone(),
+            ["192.168.1.3:45123".to_string()].into_iter().collect(),
+        )
+        .unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[&instance].addresses, vec!["192.168.1.3:45123"]);
+        Discovery::update_candidate(&mut candidates, instance, BTreeSet::new()).unwrap();
+        assert!(candidates.is_empty());
+    }
+
+    #[test]
+    fn two_daemons_discover_each_other_as_untrusted_hints() {
+        let listener_a = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+        let listener_b = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+        let mut a = Discovery::start(listener_a.local_addr().unwrap().port()).unwrap();
+        let mut b = Discovery::start(listener_b.local_addr().unwrap().port()).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut seen_a = false;
+        let mut seen_b = false;
+        while std::time::Instant::now() < deadline && !(seen_a && seen_b) {
+            seen_a |= a
+                .poll()
+                .unwrap()
+                .iter()
+                .any(|entry| entry.instance == b.own_fullname);
+            seen_b |= b
+                .poll()
+                .unwrap()
+                .iter()
+                .any(|entry| entry.instance == a.own_fullname);
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        a.stop().unwrap();
+        b.stop().unwrap();
+        assert!(seen_a && seen_b, "both daemons must discover the other");
     }
 }

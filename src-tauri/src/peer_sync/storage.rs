@@ -9,6 +9,7 @@
 //! Deletion is logical: original payloads remain in the immutable change log.
 //! Privacy erasure and safe log compaction are not implemented.
 
+use chrono::{NaiveDate, TimeZone};
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
@@ -50,8 +51,17 @@ pub struct ActivityPayload {
     deny_unknown_fields
 )]
 pub enum Change {
-    ActivityCreated { payload: ActivityPayload },
-    ActivityDeleted { target: EventKey },
+    ActivityCreated {
+        payload: ActivityPayload,
+    },
+    ActivityCreatedOnDate {
+        payload: ActivityPayload,
+        local_date: String,
+        utc_offset_seconds: i32,
+    },
+    ActivityDeleted {
+        target: EventKey,
+    },
 }
 
 /// A globally unique per-origin sequence key plus its immutable change.
@@ -80,6 +90,14 @@ impl ChangeRecord {
         }
         match &self.change {
             Change::ActivityCreated { payload } => validate_payload(payload),
+            Change::ActivityCreatedOnDate {
+                payload,
+                local_date,
+                utc_offset_seconds,
+            } => {
+                validate_payload(payload)?;
+                validate_local_date(payload, local_date, *utc_offset_seconds)
+            }
             Change::ActivityDeleted { target } => {
                 validate_device_id(&target.device_id)?;
                 if target.sequence == 0 || target.sequence > i64::MAX as u64 {
@@ -233,6 +251,21 @@ pub fn init(conn: &Connection) -> Result<(), StorageError> {
                 CHECK (duration_seconds > 0 AND duration_seconds <= 2678400),
             PRIMARY KEY (device_id, sequence)
          );
+         CREATE TABLE IF NOT EXISTS peer_sync_activity_dates (
+            device_id TEXT NOT NULL,
+            sequence INTEGER NOT NULL,
+            local_date TEXT NOT NULL,
+            utc_offset_seconds INTEGER NOT NULL,
+            PRIMARY KEY (device_id, sequence)
+         );
+         CREATE INDEX IF NOT EXISTS peer_sync_activity_dates_by_date
+            ON peer_sync_activity_dates(local_date);
+         CREATE TABLE IF NOT EXISTS peer_sync_local_activity_rows (
+            device_id TEXT NOT NULL,
+            sequence INTEGER NOT NULL,
+            usage_row_id INTEGER NOT NULL UNIQUE,
+            PRIMARY KEY (device_id, sequence)
+         );
          CREATE TABLE IF NOT EXISTS peer_sync_tombstones (
             target_device_id TEXT NOT NULL,
             target_sequence INTEGER NOT NULL CHECK (target_sequence > 0),
@@ -348,6 +381,27 @@ pub fn create_local_signed_activity_in_transaction<A: SignedChangeAuthorizer>(
         tx,
         key_pair,
         Change::ActivityCreated { payload },
+        authorizer,
+    )
+}
+
+/// Adds a source-device-local daily activity in the caller's transaction.
+pub fn create_local_signed_dated_activity_in_transaction<A: SignedChangeAuthorizer>(
+    tx: &Transaction<'_>,
+    key_pair: &Ed25519KeyPair,
+    payload: ActivityPayload,
+    local_date: String,
+    utc_offset_seconds: i32,
+    authorizer: &A,
+) -> Result<SignedChangeRecord, StorageError> {
+    append_local_signed_change_in_transaction(
+        tx,
+        key_pair,
+        Change::ActivityCreatedOnDate {
+            payload,
+            local_date,
+            utc_offset_seconds,
+        },
         authorizer,
     )
 }
@@ -503,7 +557,7 @@ fn store_change_inner(
         params![record.device_id, record.sequence as i64, json],
     )?;
     match &record.change {
-        Change::ActivityCreated { payload } => {
+        Change::ActivityCreated { payload } | Change::ActivityCreatedOnDate { payload, .. } => {
             tx.execute(
                 "INSERT INTO peer_sync_activities
                     (device_id, sequence, app_id, started_at_ms, duration_seconds)
@@ -516,6 +570,24 @@ fn store_change_inner(
                     payload.duration_seconds as i64
                 ],
             )?;
+            if let Change::ActivityCreatedOnDate {
+                local_date,
+                utc_offset_seconds,
+                ..
+            } = &record.change
+            {
+                tx.execute(
+                    "INSERT INTO peer_sync_activity_dates
+                        (device_id, sequence, local_date, utc_offset_seconds)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![
+                        record.device_id,
+                        record.sequence as i64,
+                        local_date,
+                        utc_offset_seconds
+                    ],
+                )?;
+            }
         }
         Change::ActivityDeleted { target } => {
             tx.execute(
@@ -688,7 +760,7 @@ pub fn export_changes(
     cursors: &[DeviceCursor],
     limit: usize,
 ) -> Result<Vec<ChangeRecord>, StorageError> {
-    export_json_batch(conn, cursors, limit, false)?
+    export_json_batch(conn, cursors, limit, false, None, None)?
         .into_iter()
         .map(|json| serde_json::from_str(&json).map_err(StorageError::from))
         .collect()
@@ -696,14 +768,33 @@ pub fn export_changes(
 
 /// Exports only signed envelopes, including events originally created by other
 /// devices and relayed through this database. Every envelope is reverified and
-/// reauthorized before it is returned. Unsigned rows are never included.
+/// reauthorized before it is returned. Unsigned and unapproved origins are
+/// never included, so revoking one origin does not block unrelated origins.
 pub fn export_signed_changes<A: SignedChangeAuthorizer>(
     conn: &Connection,
     cursors: &[DeviceCursor],
     limit: usize,
     authorizer: &A,
 ) -> Result<Vec<SignedChangeRecord>, StorageError> {
-    let rows = export_json_batch(conn, cursors, limit, true)?;
+    export_signed_changes_filtered(conn, cursors, limit, authorizer, None)
+}
+
+/// Restricts export to origins explicitly accepted by the receiving peer.
+pub fn export_signed_changes_filtered<A: SignedChangeAuthorizer>(
+    conn: &Connection,
+    cursors: &[DeviceCursor],
+    limit: usize,
+    authorizer: &A,
+    accepted_origins: Option<&[String]>,
+) -> Result<Vec<SignedChangeRecord>, StorageError> {
+    let rows = export_json_batch(
+        conn,
+        cursors,
+        limit,
+        true,
+        Some(authorizer),
+        accepted_origins,
+    )?;
     let mut signed_changes = Vec::with_capacity(rows.len());
     for json in rows {
         let signed: SignedChangeRecord = serde_json::from_str(&json)?;
@@ -720,6 +811,8 @@ fn export_json_batch(
     cursors: &[DeviceCursor],
     limit: usize,
     signed_only: bool,
+    authorizer: Option<&dyn SignedChangeAuthorizer>,
+    accepted_origins: Option<&[String]>,
 ) -> Result<Vec<String>, StorageError> {
     if limit == 0 {
         return Ok(Vec::new());
@@ -730,6 +823,17 @@ fn export_json_batch(
         ));
     }
     let mut cursor_by_device = std::collections::HashMap::new();
+    let mut accepted = std::collections::HashSet::new();
+    if let Some(origins) = accepted_origins {
+        for origin in origins {
+            validate_device_id(origin)?;
+            if !accepted.insert(origin.as_str()) {
+                return Err(StorageError::InvalidData(
+                    "duplicate accepted origin".into(),
+                ));
+            }
+        }
+    }
     for cursor in cursors {
         validate_device_id(&cursor.device_id)?;
         if cursor.contiguous_sequence > i64::MAX as u64 {
@@ -774,6 +878,31 @@ fn export_json_batch(
                 .copied()
                 .unwrap_or(0);
             if sender_contiguous > receiver_contiguous {
+                if accepted_origins.is_some() && !accepted.contains(device_id.as_str()) {
+                    continue;
+                }
+                if let Some(authorizer) = authorizer {
+                    let json: String = tx.query_row(
+                        "SELECT signed_json FROM peer_sync_signed_changes
+                         WHERE device_id = ?1 AND sequence = 1",
+                        [&device_id],
+                        |row| row.get(0),
+                    )?;
+                    let first: SignedChangeRecord = serde_json::from_str(&json)?;
+                    let verified = provenance::verify(&first)?;
+                    verified.record().validate()?;
+                    if verified.origin() != device_id.as_str() {
+                        return Err(StorageError::InvalidData(
+                            "stored origin does not match signed event".into(),
+                        ));
+                    }
+                    if !authorizer
+                        .is_origin_approved(verified.origin(), verified.public_key())
+                        .map_err(StorageError::Authorization)?
+                    {
+                        continue;
+                    }
+                }
                 origins.push((device_id, sender_contiguous, receiver_contiguous));
             }
         }
@@ -930,6 +1059,35 @@ fn validate_payload(payload: &ActivityPayload) -> Result<(), StorageError> {
         return Err(StorageError::InvalidData(
             "activity end timestamp is out of range".into(),
         ));
+    }
+    Ok(())
+}
+
+fn validate_local_date(
+    payload: &ActivityPayload,
+    local_date: &str,
+    utc_offset_seconds: i32,
+) -> Result<(), StorageError> {
+    let invalid = || StorageError::InvalidData("invalid source-device local date or offset".into());
+    let date = NaiveDate::parse_from_str(local_date, "%Y-%m-%d").map_err(|_| invalid())?;
+    if date.format("%Y-%m-%d").to_string() != local_date {
+        return Err(invalid());
+    }
+    let offset = chrono::FixedOffset::east_opt(utc_offset_seconds).ok_or_else(invalid)?;
+    let start = offset
+        .timestamp_millis_opt(payload.started_at_ms)
+        .single()
+        .ok_or_else(invalid)?;
+    let last_ms = payload
+        .started_at_ms
+        .checked_add(i64::from(payload.duration_seconds) * 1000 - 1)
+        .ok_or_else(invalid)?;
+    let last = offset
+        .timestamp_millis_opt(last_ms)
+        .single()
+        .ok_or_else(invalid)?;
+    if start.date_naive() != date || last.date_naive() != date {
+        return Err(invalid());
     }
     Ok(())
 }
@@ -1334,10 +1492,9 @@ mod tests {
         );
         let relay = db();
         apply_signed_change(&relay, &unknown, &TestAuthorization::ALLOW).unwrap();
-        assert!(matches!(
-            export_signed_changes(&relay, &[], 10, &denied),
-            Err(StorageError::UnapprovedOrigin(_))
-        ));
+        assert!(export_signed_changes(&relay, &[], 10, &denied)
+            .unwrap()
+            .is_empty());
 
         let owner = signing_key();
         let created = create_local_signed_activity(

@@ -24,7 +24,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 
 use super::provenance::SignedChangeRecord;
 use super::storage::{
-    apply_signed_change, device_cursor, export_signed_changes, ApplyOutcome, DeviceCursor,
+    apply_signed_change, device_cursor, export_signed_changes_filtered, ApplyOutcome, DeviceCursor,
     EventKey, SignedChangeAuthorizer, StorageError,
 };
 use super::wire::{read_message, write_message, Message, MAX_BATCH, MAX_ORIGINS};
@@ -42,6 +42,19 @@ pub trait PeerAuthorizer: Send + Sync + 'static {
 /// Tokio's blocking workers, and consult current membership and revocation state.
 pub trait OriginAuthorizer: SignedChangeAuthorizer + Send + Sync + 'static {}
 impl<T: SignedChangeAuthorizer + Send + Sync + 'static> OriginAuthorizer for T {}
+
+/// Called while the database mutex is held, before each sync database operation.
+pub trait DatabaseGuard: Send + Sync + 'static {
+    fn check(&self, conn: &Connection) -> Result<(), String>;
+}
+
+struct UnrestrictedDatabase;
+
+impl DatabaseGuard for UnrestrictedDatabase {
+    fn check(&self, _: &Connection) -> Result<(), String> {
+        Ok(())
+    }
+}
 
 struct AuthorizerRef<'a>(&'a dyn OriginAuthorizer);
 
@@ -95,6 +108,7 @@ pub enum SyncError {
     Protocol(&'static str),
     PeerUnauthorized,
     PeerAuthorization(String),
+    DatabaseGuard(String),
     DatabasePoisoned,
     Worker(String),
     Timeout,
@@ -109,6 +123,7 @@ impl fmt::Display for SyncError {
             Self::Protocol(error) => write!(f, "synchronization protocol: {error}"),
             Self::PeerUnauthorized => f.write_str("transport peer is not authorized"),
             Self::PeerAuthorization(error) => write!(f, "peer authorization failed: {error}"),
+            Self::DatabaseGuard(error) => write!(f, "synchronization recovery guard: {error}"),
             Self::DatabasePoisoned => f.write_str("synchronization database mutex is poisoned"),
             Self::Worker(error) => write!(f, "database worker failed: {error}"),
             Self::Timeout => f.write_str("synchronization round timed out"),
@@ -159,6 +174,7 @@ impl Drop for CancelOnDrop {
 async fn db_work<T, F>(
     db: SharedDatabase,
     cancelled: Arc<AtomicBool>,
+    guard: Arc<dyn DatabaseGuard>,
     work: F,
 ) -> Result<T, SyncError>
 where
@@ -171,6 +187,10 @@ where
         }
         match db.try_lock() {
             Ok(conn) => {
+                if cancelled.load(Ordering::SeqCst) {
+                    return Err(SyncError::Timeout);
+                }
+                guard.check(&conn).map_err(SyncError::DatabaseGuard)?;
                 if cancelled.load(Ordering::SeqCst) {
                     return Err(SyncError::Timeout);
                 }
@@ -187,8 +207,9 @@ where
 async fn cursors(
     db: SharedDatabase,
     cancelled: Arc<AtomicBool>,
+    guard: Arc<dyn DatabaseGuard>,
 ) -> Result<Vec<DeviceCursor>, SyncError> {
-    db_work(db, cancelled, |conn| {
+    db_work(db, cancelled, guard, |conn| {
         let mut stmt = conn
             .prepare(
                 "SELECT device_id FROM peer_sync_signed_changes
@@ -216,16 +237,19 @@ async fn cursors(
 async fn export(
     db: SharedDatabase,
     cancelled: Arc<AtomicBool>,
+    guard: Arc<dyn DatabaseGuard>,
     authorizer: Arc<dyn OriginAuthorizer>,
     requested: Vec<DeviceCursor>,
+    accepted_origins: Option<Vec<String>>,
     limit: usize,
 ) -> Result<Vec<SignedChangeRecord>, SyncError> {
-    db_work(db, cancelled, move |conn| {
-        Ok(export_signed_changes(
+    db_work(db, cancelled, guard, move |conn| {
+        Ok(export_signed_changes_filtered(
             conn,
             &requested,
             limit,
             &AuthorizerRef(&*authorizer),
+            accepted_origins.as_deref(),
         )?)
     })
     .await
@@ -234,6 +258,7 @@ async fn export(
 async fn apply(
     db: SharedDatabase,
     cancelled: Arc<AtomicBool>,
+    guard: Arc<dyn DatabaseGuard>,
     authorizer: Arc<dyn OriginAuthorizer>,
     peer: Arc<dyn PeerAuthorizer>,
     batch: Vec<SignedChangeRecord>,
@@ -243,10 +268,15 @@ async fn apply(
         check_peer(&*peer)?;
         let auth = Arc::clone(&authorizer);
         let peer_check = Arc::clone(&peer);
-        let outcome = db_work(Arc::clone(&db), Arc::clone(&cancelled), move |conn| {
-            check_peer(&*peer_check)?;
-            Ok(apply_signed_change(conn, &signed, &AuthorizerRef(&*auth))?)
-        })
+        let outcome = db_work(
+            Arc::clone(&db),
+            Arc::clone(&cancelled),
+            Arc::clone(&guard),
+            move |conn| {
+                check_peer(&*peer_check)?;
+                Ok(apply_signed_change(conn, &signed, &AuthorizerRef(&*auth))?)
+            },
+        )
         .await?;
         match outcome {
             ApplyOutcome::Applied { .. } => result.applied += 1,
@@ -276,9 +306,12 @@ async fn receive<S: AsyncRead + Unpin>(
     Ok(message)
 }
 
-fn expect_request(message: Message) -> Result<Vec<DeviceCursor>, SyncError> {
+fn expect_request(message: Message) -> Result<(Vec<DeviceCursor>, Option<Vec<String>>), SyncError> {
     match message {
-        Message::Request { cursors } => Ok(cursors),
+        Message::Request {
+            cursors,
+            accepted_origins,
+        } => Ok((cursors, accepted_origins)),
         _ => Err(SyncError::Protocol("expected request")),
     }
 }
@@ -301,26 +334,74 @@ pub async fn initiate<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
+    initiate_with_authorization(
+        stream,
+        db,
+        origins.clone(),
+        origins,
+        peer,
+        Arc::new(UnrestrictedDatabase),
+        None,
+        options,
+    )
+    .await
+}
+
+/// Run a round with separate receive and export policies.
+pub async fn initiate_with_authorization<S>(
+    stream: &mut S,
+    db: SharedDatabase,
+    receive_origins: Arc<dyn OriginAuthorizer>,
+    export_origins: Arc<dyn OriginAuthorizer>,
+    peer: Arc<dyn PeerAuthorizer>,
+    guard: Arc<dyn DatabaseGuard>,
+    accepted_origins: Option<Vec<String>>,
+    options: RoundOptions,
+) -> Result<RoundResult, SyncError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
     validate_options(options)?;
     let cancellation = CancelOnDrop(Arc::new(AtomicBool::new(false)));
     let cancelled = Arc::clone(&cancellation.0);
     tokio::time::timeout(options.timeout, async {
         check_peer(&*peer)?;
-        let request = cursors(Arc::clone(&db), Arc::clone(&cancelled)).await?;
-        send(stream, &*peer, Message::Request { cursors: request }).await?;
+        let request = cursors(Arc::clone(&db), Arc::clone(&cancelled), Arc::clone(&guard)).await?;
+        send(
+            stream,
+            &*peer,
+            Message::Request {
+                cursors: request,
+                accepted_origins: accepted_origins.clone(),
+            },
+        )
+        .await?;
         let batch = expect_batch(receive(stream, &*peer).await?)?;
         let mut result = RoundResult::default();
         apply(
             Arc::clone(&db),
             Arc::clone(&cancelled),
-            Arc::clone(&origins),
+            Arc::clone(&guard),
+            receive_origins,
             Arc::clone(&peer),
             batch,
             &mut result,
         )
         .await?;
-        let request = expect_request(receive(stream, &*peer).await?)?;
-        let batch = export(db, cancelled, origins, request, options.batch_limit).await?;
+        let (request, remote_accepted) = expect_request(receive(stream, &*peer).await?)?;
+        if accepted_origins.is_some() && remote_accepted.is_none() {
+            return Err(SyncError::Protocol("peer did not provide approved origins"));
+        }
+        let batch = export(
+            db,
+            cancelled,
+            guard,
+            export_origins,
+            request,
+            remote_accepted,
+            options.batch_limit,
+        )
+        .await?;
         result.sent = batch.len();
         send(stream, &*peer, Message::Batch { changes: batch }).await?;
         result.another_round_may_be_needed =
@@ -342,16 +423,48 @@ pub async fn respond<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
+    respond_with_authorization(
+        stream,
+        db,
+        origins.clone(),
+        origins,
+        peer,
+        Arc::new(UnrestrictedDatabase),
+        None,
+        options,
+    )
+    .await
+}
+
+/// Run a responder round with separate receive and export policies.
+pub async fn respond_with_authorization<S>(
+    stream: &mut S,
+    db: SharedDatabase,
+    receive_origins: Arc<dyn OriginAuthorizer>,
+    export_origins: Arc<dyn OriginAuthorizer>,
+    peer: Arc<dyn PeerAuthorizer>,
+    guard: Arc<dyn DatabaseGuard>,
+    accepted_origins: Option<Vec<String>>,
+    options: RoundOptions,
+) -> Result<RoundResult, SyncError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
     validate_options(options)?;
     let cancellation = CancelOnDrop(Arc::new(AtomicBool::new(false)));
     let cancelled = Arc::clone(&cancellation.0);
     tokio::time::timeout(options.timeout, async {
-        let request = expect_request(receive(stream, &*peer).await?)?;
+        let (request, remote_accepted) = expect_request(receive(stream, &*peer).await?)?;
+        if accepted_origins.is_some() && remote_accepted.is_none() {
+            return Err(SyncError::Protocol("peer did not provide approved origins"));
+        }
         let batch = export(
             Arc::clone(&db),
             Arc::clone(&cancelled),
-            Arc::clone(&origins),
+            Arc::clone(&guard),
+            export_origins,
             request,
+            remote_accepted,
             options.batch_limit,
         )
         .await?;
@@ -360,10 +473,27 @@ where
             ..RoundResult::default()
         };
         send(stream, &*peer, Message::Batch { changes: batch }).await?;
-        let request = cursors(Arc::clone(&db), Arc::clone(&cancelled)).await?;
-        send(stream, &*peer, Message::Request { cursors: request }).await?;
+        let request = cursors(Arc::clone(&db), Arc::clone(&cancelled), Arc::clone(&guard)).await?;
+        send(
+            stream,
+            &*peer,
+            Message::Request {
+                cursors: request,
+                accepted_origins,
+            },
+        )
+        .await?;
         let batch = expect_batch(receive(stream, &*peer).await?)?;
-        apply(db, cancelled, origins, peer, batch, &mut result).await?;
+        apply(
+            db,
+            cancelled,
+            guard,
+            receive_origins,
+            peer,
+            batch,
+            &mut result,
+        )
+        .await?;
         result.another_round_may_be_needed =
             result.sent > 0 || result.applied > 0 || result.duplicates > 0;
         Ok(result)
@@ -653,9 +783,15 @@ mod tests {
             )
             .await
             .unwrap();
-            write_message(&mut remote, Message::Request { cursors: vec![] })
-                .await
-                .unwrap();
+            write_message(
+                &mut remote,
+                Message::Request {
+                    cursors: vec![],
+                    accepted_origins: None,
+                },
+            )
+            .await
+            .unwrap();
             assert!(matches!(
                 read_message(&mut remote).await.unwrap(),
                 Message::Batch { .. }
@@ -759,9 +895,15 @@ mod tests {
         let (mut left, mut right) = duplex(8192);
         let fake = async {
             read_message(&mut right).await.unwrap();
-            write_message(&mut right, Message::Request { cursors: vec![] })
-                .await
-                .unwrap();
+            write_message(
+                &mut right,
+                Message::Request {
+                    cursors: vec![],
+                    accepted_origins: None,
+                },
+            )
+            .await
+            .unwrap();
         };
         let (result, ()) = tokio::join!(
             initiate(
@@ -849,6 +991,7 @@ mod tests {
                             contiguous_sequence: 0,
                         },
                     ],
+                    accepted_origins: None,
                 },
             )
             .await

@@ -82,6 +82,7 @@ export default function MainApp() {
     fetchTodaySummary,
     fetchWeekly,
     fetchMonitorStatus,
+    monitorStatus,
     setCurrentApp,
     setMonitorActive,
     selectedDate,
@@ -100,7 +101,29 @@ export default function MainApp() {
   const [updateInfo, setUpdateInfo] = useState<{ version: string; notes: string; url: string; update: Update | null } | null>(null);
   const [updatePhase, setUpdatePhase] = useState<"available" | "downloading" | "downloaded" | "installing">("available");
   const [downloadProgress, setDownloadProgress] = useState(0);
+  const [monitorError, setMonitorError] = useState<string | null>(null);
   const updateCloseButtonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    const failed = listen<string>("monitor-recording-error", (event) => {
+      setMonitorError(event.payload);
+      void fetchMonitorStatus();
+    }).catch((error: unknown) => {
+      console.error("Could not listen for monitor errors", error);
+      return () => {};
+    });
+    const recovered = listen("monitor-recording-recovered", () => {
+      setMonitorError(null);
+      void fetchMonitorStatus();
+    }).catch((error: unknown) => {
+      console.error("Could not listen for monitor recovery", error);
+      return () => {};
+    });
+    return () => {
+      void failed.then((unlisten) => unlisten());
+      void recovered.then((unlisten) => unlisten());
+    };
+  }, [fetchMonitorStatus]);
 
   useEffect(() => {
     const handleLanguageChanged = (lng: string) => {
@@ -527,6 +550,11 @@ export default function MainApp() {
   return (
     <HashRouter>
       <MainLayout>
+        {(monitorError || monitorStatus.recording_error) && (
+          <div role="alert" className="mb-3 rounded-xl border border-red-500/50 p-3 text-red-500">
+            {t("common:monitorRecordingError", { error: monitorError || monitorStatus.recording_error })}
+          </div>
+        )}
         <Suspense fallback={<Loading />}>
           <Routes>
             <Route path="/" element={<Navigate to="/dashboard" replace />} />

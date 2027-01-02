@@ -11,11 +11,19 @@ use super::storage::MAX_ACTIVITY_SECONDS;
 #[derive(Debug, PartialEq, Serialize)]
 pub struct DeviceUsage {
     pub device_id: String,
+    pub device_name: String,
+    pub total_seconds: f64,
+    pub apps: Vec<DeviceAppUsage>,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct DeviceAppUsage {
+    pub app_id: String,
     pub total_seconds: f64,
 }
 
-/// Returns each device's elapsed usage overlapping the requested local date.
-/// Concurrent activity on different devices is intentionally not deduplicated.
+/// Returns usage for each device's recorded local date. Legacy events without
+/// source-date metadata use the supplied viewer timezone as a best effort.
 pub fn for_date<Tz: TimeZone>(
     conn: &Connection,
     date: &str,
@@ -24,19 +32,17 @@ pub fn for_date<Tz: TimeZone>(
     let date = NaiveDate::parse_from_str(date, "%Y-%m-%d")
         .map_err(|_| "invalid usage date; expected YYYY-MM-DD".to_string())?;
     let intervals = date_intervals(date, timezone)?;
-    let Some(&(start, _)) = intervals.first() else {
-        return Ok(Vec::new());
-    };
-    let end = intervals
-        .last()
-        .map(|interval| interval.1)
-        .ok_or_else(|| "usage date has no time boundaries".to_string())?;
+    let start = intervals.first().map_or(0, |interval| interval.0);
+    let end = intervals.last().map_or(0, |interval| interval.1);
     let earliest = start.saturating_sub(i64::from(MAX_ACTIVITY_SECONDS) * 1000);
     let mut statement = conn
         .prepare(
-            "SELECT a.device_id, a.started_at_ms, a.duration_seconds
+            "SELECT a.device_id, a.app_id, a.started_at_ms, a.duration_seconds, d.local_date
              FROM peer_sync_activities a
-             WHERE a.started_at_ms < ?1 AND a.started_at_ms >= ?2
+             LEFT JOIN peer_sync_activity_dates d
+               ON d.device_id = a.device_id AND d.sequence = a.sequence
+             WHERE (d.local_date = ?3 OR
+                   (d.local_date IS NULL AND a.started_at_ms < ?1 AND a.started_at_ms >= ?2))
                AND NOT EXISTS (
                    SELECT 1 FROM peer_sync_tombstones t
                    WHERE t.target_device_id = a.device_id
@@ -45,42 +51,139 @@ pub fn for_date<Tz: TimeZone>(
         )
         .map_err(|error| error.to_string())?;
     let rows = statement
-        .query_map(params![end, earliest], |row| {
+        .query_map(params![end, earliest, date.to_string()], |row| {
             Ok((
                 row.get::<_, String>(0)?,
-                row.get::<_, i64>(1)?,
+                row.get::<_, String>(1)?,
                 row.get::<_, i64>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, Option<String>>(4)?,
             ))
         })
         .map_err(|error| error.to_string())?;
     let mut totals: BTreeMap<String, i64> = BTreeMap::new();
+    let mut app_totals: BTreeMap<String, BTreeMap<String, i64>> = BTreeMap::new();
     for row in rows {
-        let (device_id, started_at, seconds) = row.map_err(|error| error.to_string())?;
+        let (device_id, app_id, started_at, seconds, local_date) =
+            row.map_err(|error| error.to_string())?;
         let duration = seconds
             .checked_mul(1000)
             .ok_or_else(|| "invalid activity duration".to_string())?;
         let ended_at = started_at
             .checked_add(duration)
             .ok_or_else(|| "invalid activity timestamp".to_string())?;
-        for &(interval_start, interval_end) in &intervals {
-            let overlap = ended_at
-                .min(interval_end)
-                .saturating_sub(started_at.max(interval_start));
+        let overlaps: Vec<i64> = if local_date.is_some() {
+            vec![duration]
+        } else {
+            intervals
+                .iter()
+                .map(|&(interval_start, interval_end)| {
+                    ended_at
+                        .min(interval_end)
+                        .saturating_sub(started_at.max(interval_start))
+                })
+                .collect()
+        };
+        for overlap in overlaps {
             if overlap > 0 {
                 let total = totals.entry(device_id.clone()).or_default();
                 *total = total
                     .checked_add(overlap)
                     .ok_or_else(|| "device usage total overflowed".to_string())?;
+                let apps = app_totals.entry(device_id.clone()).or_default();
+                let app_total = apps.entry(app_id.clone()).or_default();
+                *app_total = app_total
+                    .checked_add(overlap)
+                    .ok_or_else(|| "app usage total overflowed".to_string())?;
             }
         }
     }
-    Ok(totals
-        .into_iter()
-        .map(|(device_id, milliseconds)| DeviceUsage {
-            device_id,
-            total_seconds: milliseconds as f64 / 1000.0,
+    let mut devices: BTreeMap<String, (String, f64, Vec<DeviceAppUsage>)> = BTreeMap::new();
+    let mut statement = conn
+        .prepare("SELECT device_id, device_name FROM peer_sync_devices ORDER BY device_id")
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })
+        .map_err(|error| error.to_string())?;
+    for row in rows {
+        let (device_id, device_name) = row.map_err(|error| error.to_string())?;
+        devices.insert(device_id.clone(), (device_name, 0.0, Vec::new()));
+    }
+    for (device_id, milliseconds) in totals {
+        let device_name = devices
+            .get(&device_id)
+            .map(|value| value.0.clone())
+            .unwrap_or_else(|| device_id.clone());
+        let apps = app_totals
+            .remove(&device_id)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(app_id, milliseconds)| DeviceAppUsage {
+                app_id,
+                total_seconds: milliseconds as f64 / 1000.0,
+            })
+            .collect();
+        devices.insert(
+            device_id.clone(),
+            (device_name, milliseconds as f64 / 1000.0, apps),
+        );
+    }
+    Ok(devices
+        .into_iter()
+        .map(
+            |(device_id, (device_name, total_seconds, apps))| DeviceUsage {
+                device_id,
+                device_name,
+                total_seconds,
+                apps,
+            },
+        )
         .collect())
+}
+
+/// Uses the local database's own date buckets for this device, including legacy
+/// and archived usage. Local timestamps do not contain a historical UTC offset,
+/// so they must not be reconstructed as replicated UTC activities.
+pub fn for_date_with_local<Tz: TimeZone>(
+    conn: &Connection,
+    date: &str,
+    timezone: &Tz,
+    local_device_id: &str,
+    local_device_name: &str,
+) -> Result<Vec<DeviceUsage>, String> {
+    let mut devices = for_date(conn, date, timezone)?;
+    let mut statement = conn
+        .prepare(
+            "SELECT app_name, SUM(total_seconds) FROM (
+                SELECT app_name, total_seconds FROM daily_app_usage WHERE date = ?1
+                UNION ALL
+                SELECT app_name, total_seconds FROM daily_app_usage_archive WHERE date = ?1
+             ) GROUP BY app_name ORDER BY app_name",
+        )
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map(params![date], |row| {
+            Ok(DeviceAppUsage {
+                app_id: row.get(0)?,
+                total_seconds: row.get::<_, i64>(1)? as f64,
+            })
+        })
+        .map_err(|error| error.to_string())?;
+    let apps = rows
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    let total_seconds = apps.iter().map(|app| app.total_seconds).sum();
+    devices.retain(|device| device.device_id != local_device_id);
+    devices.push(DeviceUsage {
+        device_id: local_device_id.to_string(),
+        device_name: local_device_name.to_string(),
+        total_seconds,
+        apps,
+    });
+    devices.sort_by(|a, b| a.device_id.cmp(&b.device_id));
+    Ok(devices)
 }
 
 fn date_intervals<Tz: TimeZone>(date: NaiveDate, timezone: &Tz) -> Result<Vec<(i64, i64)>, String> {
@@ -140,14 +243,17 @@ mod tests {
     use super::*;
     use chrono::{FixedOffset, NaiveDateTime, Utc};
 
-    use crate::peer_sync::storage::{
-        create_local_activity, create_local_delete, init, ActivityPayload,
-    };
+    use crate::peer_sync::storage::{create_local_activity, create_local_delete, ActivityPayload};
+
+    fn test_database() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::db::initialize(&conn).unwrap();
+        conn
+    }
 
     #[test]
     fn splits_at_local_midnight_and_keeps_each_device_separate() {
-        let conn = Connection::open_in_memory().unwrap();
-        init(&conn).unwrap();
+        let conn = test_database();
         let midnight = Utc
             .with_ymd_and_hms(2027, 1, 1, 18, 30, 0)
             .single()
@@ -170,11 +276,21 @@ mod tests {
             vec![
                 DeviceUsage {
                     device_id: "a".into(),
+                    device_name: "a".into(),
                     total_seconds: 60.0,
+                    apps: vec![DeviceAppUsage {
+                        app_id: "editor".into(),
+                        total_seconds: 60.0
+                    }],
                 },
                 DeviceUsage {
                     device_id: "b".into(),
+                    device_name: "b".into(),
                     total_seconds: 60.0,
+                    apps: vec![DeviceAppUsage {
+                        app_id: "editor".into(),
+                        total_seconds: 60.0
+                    }],
                 },
             ]
         );
@@ -190,8 +306,7 @@ mod tests {
 
     #[test]
     fn preserves_fractional_seconds_across_midnight() {
-        let conn = Connection::open_in_memory().unwrap();
-        init(&conn).unwrap();
+        let conn = test_database();
         let midnight = Utc
             .with_ymd_and_hms(2027, 1, 2, 0, 0, 0)
             .single()
@@ -268,5 +383,91 @@ mod tests {
         .unwrap();
         assert_eq!(intervals.len(), 1);
         assert_eq!(intervals[0].1 - intervals[0].0, 23 * 60 * 60 * 1000);
+    }
+
+    #[test]
+    fn includes_named_devices_without_activity_and_aggregates_apps() {
+        let conn = test_database();
+        conn.execute(
+            "INSERT INTO peer_sync_devices (device_id, device_name, updated_at) VALUES (?1, ?2, ?3)",
+            params!["a", "Laptop", "2027-01-02"],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO peer_sync_devices (device_id, device_name, updated_at) VALUES (?1, ?2, ?3)",
+            params!["b", "Desktop", "2027-01-02"],
+        )
+        .unwrap();
+        let start = Utc
+            .with_ymd_and_hms(2027, 1, 2, 0, 0, 0)
+            .unwrap()
+            .timestamp_millis();
+        for app_id in ["editor", "browser", "editor"] {
+            create_local_activity(
+                &conn,
+                "a",
+                ActivityPayload {
+                    app_id: app_id.into(),
+                    started_at_ms: start,
+                    duration_seconds: 10,
+                },
+            )
+            .unwrap();
+        }
+        let usage = for_date(&conn, "2027-01-02", &Utc).unwrap();
+        assert_eq!(usage[0].device_name, "Laptop");
+        assert_eq!(usage[0].total_seconds, 30.0);
+        assert_eq!(
+            usage[0]
+                .apps
+                .iter()
+                .map(|app| (app.app_id.as_str(), app.total_seconds))
+                .collect::<Vec<_>>(),
+            vec![("browser", 10.0), ("editor", 20.0)]
+        );
+        assert_eq!(usage[1].device_name, "Desktop");
+        assert_eq!(usage[1].total_seconds, 0.0);
+        assert!(usage[1].apps.is_empty());
+    }
+
+    #[test]
+    fn local_totals_include_archives_without_double_counting_replicated_events() {
+        let conn = test_database();
+        crate::db::insert_app_usage(
+            &conn,
+            "2027-01-02",
+            "editor",
+            "",
+            "",
+            20,
+            "2027-01-01T23:59:50",
+            "2027-01-02T00:00:10",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO daily_app_usage_archive
+             (date, app_name, exe_path, total_seconds, first_seen_at, last_seen_at, archived_at)
+             VALUES ('2027-01-02', 'browser', '', 30, '', '', '')",
+            [],
+        )
+        .unwrap();
+        create_local_activity(
+            &conn,
+            "a",
+            ActivityPayload {
+                app_id: "editor".into(),
+                started_at_ms: Utc
+                    .with_ymd_and_hms(2027, 1, 2, 0, 0, 0)
+                    .unwrap()
+                    .timestamp_millis(),
+                duration_seconds: 20,
+            },
+        )
+        .unwrap();
+        let devices = for_date_with_local(&conn, "2027-01-02", &Utc, "a", "Laptop").unwrap();
+        assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0].device_name, "Laptop");
+        assert_eq!(devices[0].total_seconds, 50.0);
+        assert_eq!(devices[0].apps.len(), 2);
     }
 }

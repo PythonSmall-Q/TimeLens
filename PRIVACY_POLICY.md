@@ -1,6 +1,6 @@
 # TimeLens Privacy Policy
 
-**Last Updated:** April 26, 2026
+**Last Updated:** January 2, 2027
 
 **Effective Date:** April 26, 2026
 
@@ -8,7 +8,7 @@
 
 ## TL;DR (Summary)
 
-TimeLens is a **local-first, offline-by-default** screen time tracker. We do not collect, transmit, or share your personal data with any server, cloud service, or third party. All data—including your app usage history, window titles, to-do items, notes, and settings—is stored exclusively in a local SQLite database on your own computer. You have full ownership and control over your data at all times.
+TimeLens is a **local-first, offline-by-default** screen time tracker. Your data is stored locally. Optional features can communicate with devices on your local network or services you configure, as described below.
 
 ---
 
@@ -22,7 +22,7 @@ By downloading, installing, or using TimeLens, you acknowledge that you have rea
 
 ## 2. Information We Collect
 
-TimeLens operates entirely on your local device. The App does **not** require user registration, login credentials, or an internet connection to function. The following categories of information are accessed or stored **locally only**:
+Core tracking does not require an online account or an internet connection. The following information is accessed or stored locally; optional features may transmit some information as described below:
 
 ### 2.1 Screen Time and Activity Data
 
@@ -38,7 +38,7 @@ To provide core screen-time tracking functionality, TimeLens periodically polls 
 | `first_seen_at` | Timestamp when the app first became active | 2026-04-26T09:15:00 |
 | `last_seen_at` | Timestamp when the app lost focus | 2026-04-26T09:17:00 |
 
-**Important:** This data is never transmitted off your device. It is used solely to generate the dashboards, charts, and usage statistics displayed within the App.
+Usage data is used for the App's dashboards, charts, and statistics. Optional LAN synchronization or an AI provider can transmit selected usage data when configured by you.
 
 ### 2.2 User-Generated Content
 
@@ -69,7 +69,7 @@ When you configure application usage limits, TimeLens may invoke the operating s
 TimeLens does **not** collect, store, or process:
 
 - Your name, email address, phone number, or any other contact information.
-- Your IP address, MAC address, or network activity.
+- Your browsing traffic or MAC address. Optional LAN discovery uses network addresses to locate peers.
 - Files, documents, keystrokes, clipboard contents, or screenshots.
 - Precise geolocation data.
 - Any data from other users of your computer (unless they use the same OS user profile, in which case the local database is shared at the OS level).
@@ -100,23 +100,24 @@ All data is stored in a single SQLite database file located in your operating sy
 
 You can access, back up, or delete this file directly using your file manager.
 
-### 4.2 No Cloud or Network Transmission
+### 4.2 Network Access
 
 TimeLens does **not**:
 - Connect to remote servers to upload your usage data.
 - Use cloud databases, SaaS backends, or CDN analytics.
 - Embed third-party tracking SDKs (e.g., Google Analytics, Mixpanel, Sentry, Firebase).
 
-The only network-related functionality is the optional **update check** (if implemented), which queries a public release manifest to determine whether a newer version is available. This request does not include any personal data or usage statistics.
+Optional update checks query a public release manifest. LAN synchronization communicates with other devices on your local network, and an AI feature may contact the provider you configure. The local API is bound to the loopback interface.
 
-### 4.3 Future Sync Features (Roadmap Notice)
+### 4.3 Optional LAN Peer Sync
 
-Our public roadmap includes a planned end-to-end encrypted sync feature (targeted for v0.9.x). If and when this feature is implemented:
-- Sync will be **opt-in** only.
-- Data will be encrypted on your device **before** transmission using keys that remain on your device.
-- We will update this Privacy Policy to reflect the specific encryption protocols and storage endpoints used.
+LAN peer sync is under development and unavailable in Settings. A local command can enable discovery-only mode; its advertisements and network addresses can be visible to devices on the same network. Discovery alone does not establish trust, and usage synchronization is unavailable.
 
-Until such a feature is explicitly enabled by you, no data leaves your device.
+- Device identity keys remain encrypted in the local SQLite database.
+- Intended sync data includes device identifiers and signed app usage events, including app names, timestamps, and durations. Other paired devices may retain their own copies.
+- Sync does not use a cloud service. The sync account password is intended for local identity protection, not transmission to peers.
+- Remote usage is kept separate from local Dashboard, goals, limits, and focus calculations.
+- A propagated deletion is a logical deletion, not a guarantee of physical erasure from databases, backups, or other devices.
 
 ---
 
@@ -126,7 +127,7 @@ We employ the following measures to protect your local data:
 
 - **File System Permissions:** The SQLite database resides in your user-specific application data folder, protected by your operating system's standard user-access controls.
 - **WAL Mode:** The database uses SQLite Write-Ahead Logging (WAL) mode for improved integrity and concurrency safety.
-- **No External Exposure:** Because no data is transmitted over the network, there is no risk of interception in transit.
+- **Network Exposure:** Optional network features can expose data to configured peers or providers. A local network is not necessarily private or secure.
 
 **Your Responsibility:** Since the data is stored locally on your machine, its security also depends on the overall security of your device. We recommend using full-disk encryption (e.g., BitLocker on Windows, FileVault on macOS) and keeping your operating system up to date.
 
@@ -134,23 +135,17 @@ We employ the following measures to protect your local data:
 
 ## 6. Third-Party Services and Data Sharing
 
-### 6.1 No Data Sharing
+### 6.1 Data Sharing
 
-We do **not** sell, rent, trade, or otherwise share your data with any third party. There are no advertising partners, data brokers, or analytics providers integrated into TimeLens.
+We do not sell, rent, or trade your data. There are no advertising partners, data brokers, or analytics providers integrated into TimeLens. Optional features may send data to devices or providers you select.
 
 ### 6.2 Open-Source Dependencies
 
 TimeLens is built upon open-source frameworks, primarily Tauri (Rust + WebView). These frameworks run entirely on your local machine and do not independently exfiltrate data. You may inspect the source code and dependency tree in our public repository.
 
-### 6.3 Optional Third-Party APIs (Future)
+### 6.3 Optional AI Providers
 
-If future widgets (e.g., weather) require calling third-party APIs, such calls will:
-- Be initiated only when the relevant widget is active.
-- Use API keys provided and configured **by you**.
-- Transmit only the minimum data required by the API endpoint (e.g., a city name for weather).
-- Be explicitly documented in the widget settings.
-
-No screen-time or personal data will ever be sent to these APIs.
+When you configure and use an AI provider, your prompts and any screen-time context you choose to share are sent to that provider. The provider's privacy policy applies to its handling of those requests.
 
 ---
 
@@ -179,7 +174,7 @@ Exports are written to a location of your choosing on your local filesystem.
 
 ### 7.4 GDPR, CCPA, and PIPL Compliance
 
-Because TimeLens processes data locally and does not act as a data controller for any remote service, traditional cross-border data transfer concerns do not apply. However, we respect the principles embodied in these regulations:
+Optional providers and devices may process data in other jurisdictions. We respect the principles embodied in these regulations:
 
 - **Lawfulness, Fairness, and Transparency:** We process data only for the purpose of providing the App's features, and we inform you fully via this policy.
 - **Data Minimization:** We collect only the data strictly necessary for screen-time tracking.
@@ -202,7 +197,7 @@ If you wish to remove your data:
    - Windows: `%APPDATA%\com.timelens.app\`
    - macOS: `~/Library/Application Support/com.timelens.app/`
 
-Once deleted, the data cannot be recovered.
+Deleting a local copy does not remove copies on other devices or in backups.
 
 ---
 
@@ -214,13 +209,13 @@ TimeLens is a desktop application, not a website. We do not use cookies, web bea
 
 ## 10. Children's Privacy
 
-TimeLens is not directed at children under the age of 13 (or the equivalent minimum age in your jurisdiction). We do not knowingly collect personal information from children. Because the App operates locally without accounts, we have no mechanism to determine the age of a user. If you are a parent or guardian and believe your child has provided personal information through the use of TimeLens (e.g., by typing identifiable information into a note or to-do item), you can delete that data by removing the local database file.
+TimeLens is not directed at children under the age of 13 (or the equivalent minimum age in your jurisdiction). We do not knowingly collect personal information from children. The App has no mechanism to determine the age of a user. If you are a parent or guardian and believe your child has provided personal information through the use of TimeLens (e.g., by typing identifiable information into a note or to-do item), you can delete that data by removing the local database file.
 
 ---
 
 ## 11. International Users
 
-TimeLens is distributed globally. Regardless of your location, your data remains on your local device. By using the App, you acknowledge that you are subject to the data protection laws of your local jurisdiction, and we commit to complying with applicable privacy laws to the extent required by our role as the developer of a local-only application.
+TimeLens is distributed globally. Optional providers and other devices may be located in different jurisdictions. We commit to complying with applicable privacy laws to the extent required by our role as the developer of the App.
 
 ---
 
@@ -229,7 +224,7 @@ TimeLens is distributed globally. Regardless of your location, your data remains
 We may update this Privacy Policy from time to time to reflect changes in our practices, features, or legal requirements. If we make material changes, we will:
 - Update the "Last Updated" date at the top of this document.
 - Notify users through the App's UI (e.g., a banner on first launch after an update) or via our release notes.
-- Continue to uphold the core principle that screen-time data is local-first unless you explicitly opt into a future sync feature.
+- Continue to uphold the core principle that screen-time data is local-first unless you explicitly use a feature that shares it.
 
 We encourage you to review this policy periodically. Continued use of TimeLens after changes constitutes acceptance of the revised policy.
 

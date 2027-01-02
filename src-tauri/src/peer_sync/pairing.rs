@@ -14,6 +14,8 @@
 //! restore, multiple devices, and compromised local processes require additional
 //! policy outside this module.
 
+use std::io;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use argon2::{
@@ -31,11 +33,12 @@ use rustls::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio_rustls::TlsStream;
 
-use super::{provenance, transport};
+use super::{handshake, provenance, transport};
 
-const REQUEST_TTL: i64 = 300;
+const REQUEST_TTL: i64 = 120;
 const MAX_PENDING: i64 = 16;
 const MAX_CERT_BYTES: usize = 16 * 1024;
 const CONFIRMATION_DOMAIN: &[u8] = b"TimeLens pairing remote confirmation v1\0";
@@ -127,6 +130,11 @@ pub struct TrustedDevice {
     pub tls: transport::TrustedPeer,
 }
 
+pub struct TrustedDeviceListing {
+    pub devices: Vec<TrustedDevice>,
+    pub invalid_origins: Vec<String>,
+}
+
 fn now_seconds() -> Result<i64, PairingError> {
     let seconds = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -204,6 +212,17 @@ pub fn create_account(
     username: &str,
     password: &str,
 ) -> Result<(), PairingError> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    create_account_in_transaction(&tx, username, password)?;
+    tx.commit()?;
+    Ok(())
+}
+
+pub(crate) fn create_account_in_transaction(
+    conn: &Connection,
+    username: &str,
+    password: &str,
+) -> Result<(), PairingError> {
     if !valid_username(username) || !valid_password(password) {
         return Err(PairingError::InvalidInput);
     }
@@ -212,8 +231,7 @@ pub fn create_account(
         .hash_password(password.as_bytes(), &salt)
         .map_err(|_| PairingError::InvalidState)?
         .to_string();
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let exists: bool = tx.query_row(
+    let exists: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM peer_pairing_account)",
         [],
         |r| r.get(0),
@@ -221,11 +239,10 @@ pub fn create_account(
     if exists {
         return Err(PairingError::AlreadyExists);
     }
-    tx.execute(
+    conn.execute(
         "INSERT INTO peer_pairing_account VALUES (1, ?1, ?2)",
         params![username, hash],
     )?;
-    tx.commit()?;
     Ok(())
 }
 
@@ -658,53 +675,298 @@ pub fn finalize_pairing(
     finalize_at(conn, request_id, username, password, now_seconds()?)
 }
 
-/// Lists only locally active peers. Callers must also apply their authorization policy.
-pub fn list_trusted(conn: &Connection) -> Result<Vec<TrustedDevice>, PairingError> {
+/// Finalizes an already unlocked local pairing session.
+///
+/// The account password is verified by `authenticate` before this unlock session
+/// is created. Approval is therefore permitted only while the in-memory identity
+/// remains unlocked; this avoids retaining or logging the password.
+pub fn finalize_unlocked(conn: &mut Connection, request_id: &str) -> Result<String, PairingError> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let (offer, local, remote) = load_request(&tx, request_id, now_seconds()?)?;
+    if !local || !remote {
+        return Err(PairingError::InvalidState);
+    }
+    let origin = provenance::origin_id(&offer.origin_public_key)
+        .map_err(|_| PairingError::InvalidIdentity)?;
+    tx.execute(
+        "INSERT INTO peer_pairing_trusted (origin_id, tls_ca, tls_leaf, origin_key, revoked)
+         VALUES (?1, ?2, ?3, ?4, 0)
+         ON CONFLICT(origin_id) DO UPDATE SET tls_ca = excluded.tls_ca,
+            tls_leaf = excluded.tls_leaf, origin_key = excluded.origin_key, revoked = 0
+         WHERE peer_pairing_trusted.revoked = 1",
+        params![
+            origin,
+            offer.tls_ca_der,
+            offer.tls_leaf_der,
+            offer.origin_public_key
+        ],
+    )?;
+    if tx.changes() != 1 {
+        return Err(PairingError::AlreadyExists);
+    }
+    tx.execute(
+        "DELETE FROM peer_pairing_requests WHERE request_id = ?1",
+        [request_id],
+    )?;
+    tx.commit()?;
+    Ok(origin)
+}
+
+const MAX_PAIRING_FRAME: usize = 144 * 1024;
+const MAX_PAIRING_EXCHANGE: Duration = Duration::from_secs(120);
+
+struct RequestCleanup {
+    db: Arc<Mutex<Connection>>,
+    request_id: String,
+}
+
+impl Drop for RequestCleanup {
+    fn drop(&mut self) {
+        if let Ok(conn) = self.db.lock() {
+            let _ = reject_pairing(&conn, &self.request_id);
+        }
+    }
+}
+
+fn protocol_error(error: impl std::fmt::Display) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, error.to_string())
+}
+
+async fn write_frame<S: AsyncWrite + Unpin, T: Serialize>(
+    stream: &mut S,
+    value: &T,
+) -> io::Result<()> {
+    let bytes = serde_json::to_vec(value).map_err(protocol_error)?;
+    if bytes.is_empty() || bytes.len() > MAX_PAIRING_FRAME {
+        return Err(protocol_error("invalid pairing frame size"));
+    }
+    stream.write_u32(bytes.len() as u32).await?;
+    stream.write_all(&bytes).await?;
+    stream.flush().await
+}
+
+async fn read_frame<S: AsyncRead + Unpin, T: serde::de::DeserializeOwned>(
+    stream: &mut S,
+) -> io::Result<T> {
+    let len = stream.read_u32().await? as usize;
+    if len == 0 || len > MAX_PAIRING_FRAME {
+        return Err(protocol_error("invalid pairing frame size"));
+    }
+    let mut bytes = vec![0; len];
+    stream.read_exact(&mut bytes).await?;
+    serde_json::from_slice(&bytes).map_err(protocol_error)
+}
+
+/// Complete both signed approvals on the exact connection returned by the
+/// handshake. The local request must already have been explicitly confirmed.
+/// Dropping or timing out the future consumes the pending request.
+pub async fn exchange_confirmations<S: AsyncRead + AsyncWrite + Unpin>(
+    connection: &mut handshake::AuthenticatedConnection<S>,
+    db: Arc<Mutex<Connection>>,
+    request_id: &str,
+    identity: &transport::DeviceIdentity,
+    origin_key: &Ed25519KeyPair,
+    deadline: Duration,
+) -> io::Result<String> {
+    exchange_optional_confirmations(
+        connection,
+        db,
+        Some(request_id),
+        identity,
+        origin_key,
+        deadline,
+    )
+    .await?
+    .ok_or_else(|| protocol_error("missing local pairing result"))
+}
+
+/// Like `exchange_confirmations`, but also supports a peer already trusted
+/// locally while the other endpoint needs a new explicit pairing.
+pub async fn exchange_optional_confirmations<S: AsyncRead + AsyncWrite + Unpin>(
+    connection: &mut handshake::AuthenticatedConnection<S>,
+    db: Arc<Mutex<Connection>>,
+    request_id: Option<&str>,
+    identity: &transport::DeviceIdentity,
+    origin_key: &Ed25519KeyPair,
+    deadline: Duration,
+) -> io::Result<Option<String>> {
+    let cleanup = request_id.map(|request_id| RequestCleanup {
+        db: db.clone(),
+        request_id: request_id.to_owned(),
+    });
+    if deadline.is_zero() || deadline > MAX_PAIRING_EXCHANGE {
+        return Err(protocol_error("invalid pairing exchange timeout"));
+    }
+    let result = tokio::time::timeout(deadline, async {
+        let offer = if let Some(cleanup) = &cleanup {
+            let conn = db
+                .lock()
+                .map_err(|_| protocol_error("database mutex poisoned"))?;
+            let (offer, local, remote) = load_request(
+                &conn,
+                &cleanup.request_id,
+                now_seconds().map_err(protocol_error)?,
+            )
+            .map_err(protocol_error)?;
+            let peer = connection.remote.tls_peer();
+            if !local
+                || remote
+                || offer.tls_ca_der != peer.ca_der()
+                || offer.tls_leaf_der != peer.certificate_der()
+                || offer.origin_public_key != connection.remote.origin_public_key()
+            {
+                return Err(protocol_error(
+                    "pairing request does not match authenticated peer",
+                ));
+            }
+            Some(offer)
+        } else {
+            None
+        };
+        write_frame(&mut connection.stream, &offer).await?;
+        let remote_offer: Option<PairingOffer> = read_frame(&mut connection.stream).await?;
+        let confirmation = remote_offer
+            .as_ref()
+            .map(|offer| sign_remote_confirmation_after_consent(offer, identity, origin_key))
+            .transpose()
+            .map_err(protocol_error)?;
+        write_frame(&mut connection.stream, &confirmation).await?;
+        let confirmation: Option<RemoteConfirmation> = read_frame(&mut connection.stream).await?;
+        if let Some(cleanup) = &cleanup {
+            let confirmation =
+                confirmation.ok_or_else(|| protocol_error("missing remote confirmation"))?;
+            let mut conn = db
+                .lock()
+                .map_err(|_| protocol_error("database mutex poisoned"))?;
+            confirm_remote(&mut conn, &connection.stream, &confirmation).map_err(protocol_error)?;
+            finalize_unlocked(&mut conn, &cleanup.request_id)
+                .map(Some)
+                .map_err(protocol_error)
+        } else if confirmation.is_some() {
+            Err(protocol_error("unexpected remote confirmation"))
+        } else {
+            Ok(None)
+        }
+    })
+    .await;
+    match result {
+        Ok(result) => result,
+        Err(_) => Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "pairing exchange timed out",
+        )),
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PendingPairing {
+    pub id: String,
+    pub device_name: String,
+    pub local_fingerprint: Fingerprints,
+    pub remote_fingerprint: Fingerprints,
+    pub expires_at: i64,
+}
+
+pub fn list_pending(conn: &Connection) -> Result<Vec<PairingOffer>, PairingError> {
     let now = now_seconds()?;
+    let mut statement = conn.prepare(
+        "SELECT request_id, created_at, expires_at, tls_ca, tls_leaf, origin_key
+         FROM peer_pairing_requests
+         ORDER BY created_at",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok(PairingOffer {
+            request_id: row.get(0)?,
+            created_at: row.get(1)?,
+            expires_at: row.get(2)?,
+            tls_ca_der: row.get(3)?,
+            tls_leaf_der: row.get(4)?,
+            origin_public_key: row.get(5)?,
+        })
+    })?;
+    let mut pending = Vec::new();
+    for row in rows {
+        let offer = row?;
+        if offer.expires_at >= now {
+            pending.push(offer);
+        }
+    }
+    Ok(pending)
+}
+
+/// Invalid device records are excluded without trusting them or blocking other peers.
+pub fn list_trusted_isolated(conn: &Connection) -> Result<TrustedDeviceListing, PairingError> {
     account_state(conn)?;
     let mut statement = conn.prepare(
         "SELECT origin_id, tls_ca, tls_leaf, origin_key, revoked FROM peer_pairing_trusted",
     )?;
     let rows = statement.query_map([], |r| {
         Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, Vec<u8>>(1)?,
-            r.get::<_, Vec<u8>>(2)?,
-            r.get::<_, Vec<u8>>(3)?,
-            r.get::<_, i64>(4)?,
+            r.get::<_, String>(0),
+            r.get::<_, Vec<u8>>(1),
+            r.get::<_, Vec<u8>>(2),
+            r.get::<_, Vec<u8>>(3),
+            r.get::<_, i64>(4),
         ))
     })?;
     let mut peers = Vec::new();
+    let mut invalid_origins = Vec::new();
     for row in rows {
         let (origin_id, ca, leaf, origin_key, revoked) = row?;
+        let origin_id = match origin_id {
+            Ok(origin_id) => origin_id,
+            Err(_) => {
+                invalid_origins.push("<invalid device ID>".to_string());
+                continue;
+            }
+        };
+        let (ca, leaf, origin_key, revoked) = match (ca, leaf, origin_key, revoked) {
+            (Ok(ca), Ok(leaf), Ok(origin_key), Ok(revoked)) => (ca, leaf, origin_key, revoked),
+            _ => {
+                invalid_origins.push(origin_id);
+                continue;
+            }
+        };
         if !(0..=1).contains(&revoked) {
-            return Err(PairingError::InvalidState);
+            invalid_origins.push(origin_id);
+            continue;
         }
         if revoked == 1 {
             continue;
         }
-        let offer = PairingOffer {
-            request_id: "0".repeat(64),
-            created_at: now,
-            expires_at: now.checked_add(REQUEST_TTL).ok_or(PairingError::Clock)?,
-            tls_ca_der: ca,
-            tls_leaf_der: leaf,
-            origin_public_key: origin_key,
-        };
-        validate_offer(&offer, now)?;
-        if provenance::origin_id(&offer.origin_public_key)
-            .map_err(|_| PairingError::InvalidIdentity)?
-            != origin_id
-        {
-            return Err(PairingError::InvalidState);
+        let valid = !ca.is_empty()
+            && ca.len() <= MAX_CERT_BYTES
+            && !leaf.is_empty()
+            && leaf.len() <= MAX_CERT_BYTES
+            && {
+                let mut roots = RootCertStore::empty();
+                roots.add(CertificateDer::from(ca.clone())).is_ok()
+            }
+            && ParsedCertificate::try_from(&CertificateDer::from(leaf.as_slice())).is_ok()
+            && provenance::origin_id(&origin_key).ok().as_deref() == Some(origin_id.as_str());
+        if !valid {
+            invalid_origins.push(origin_id);
+            continue;
         }
         peers.push(TrustedDevice {
             origin_id,
-            origin_public_key: offer.origin_public_key,
-            tls: transport::TrustedPeer::from_der(offer.tls_ca_der, offer.tls_leaf_der),
+            origin_public_key: origin_key,
+            tls: transport::TrustedPeer::from_der(ca, leaf),
         });
     }
-    Ok(peers)
+    Ok(TrustedDeviceListing {
+        devices: peers,
+        invalid_origins,
+    })
+}
+
+/// Lists only locally active peers. Callers must also apply their authorization policy.
+pub fn list_trusted(conn: &Connection) -> Result<Vec<TrustedDevice>, PairingError> {
+    let listing = list_trusted_isolated(conn)?;
+    if !listing.invalid_origins.is_empty() {
+        return Err(PairingError::InvalidState);
+    }
+    Ok(listing.devices)
 }
 
 fn revoke_at(
@@ -752,10 +1014,47 @@ pub fn revoke(
     revoke_at(conn, origin_id, username, password, now_seconds()?)
 }
 
+pub fn revoke_unlocked(conn: &mut Connection, origin_id: &str) -> Result<(), PairingError> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    revoke_unlocked_in_transaction(&tx, origin_id)?;
+    tx.commit()?;
+    Ok(())
+}
+
+pub(crate) fn revoke_unlocked_in_transaction(
+    conn: &Connection,
+    origin_id: &str,
+) -> Result<(), PairingError> {
+    if conn.is_autocommit() {
+        return Err(PairingError::InvalidState);
+    }
+    let key: Vec<u8> = conn
+        .query_row(
+            "SELECT origin_key FROM peer_pairing_trusted WHERE origin_id = ?1 AND revoked = 0",
+            [origin_id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or(PairingError::NotFound)?;
+    if provenance::origin_id(&key).map_err(|_| PairingError::InvalidIdentity)? != origin_id {
+        return Err(PairingError::InvalidState);
+    }
+    conn.execute(
+        "UPDATE peer_pairing_trusted SET revoked = 1 WHERE origin_id = ?1",
+        [origin_id],
+    )?;
+    conn.execute(
+        "DELETE FROM peer_pairing_requests WHERE origin_key = ?1",
+        [key],
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use ring::rand::SystemRandom;
+    use std::sync::Arc;
     use tokio::io::{duplex, DuplexStream};
 
     const USER: &str = "local-user";
@@ -786,6 +1085,155 @@ mod tests {
             transport::accept(b, remote, &initiator_peer)
         );
         (client.unwrap().into(), server.unwrap().into())
+    }
+
+    #[tokio::test]
+    async fn two_devices_exchange_real_confirmations_over_tcp() {
+        let alice_db = Arc::new(Mutex::new(account()));
+        let bob_db = Arc::new(Mutex::new(account()));
+        let alice = transport::DeviceIdentity::generate().unwrap();
+        let bob = transport::DeviceIdentity::generate().unwrap();
+        let alice_key = key_pair();
+        let bob_key = key_pair();
+        let alice_request = Arc::new(Mutex::new(None));
+        let bob_request = Arc::new(Mutex::new(None));
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = tokio::net::TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (server, _) = listener.accept().await.unwrap();
+        let approve = |db: Arc<Mutex<Connection>>, request_id: Arc<Mutex<Option<String>>>| {
+            move |request: handshake::ConfirmationRequest| async move {
+                assert_eq!(request.remote, request.remote_identity.fingerprints());
+                let mut conn = db.lock().unwrap();
+                let offer = request_pairing(
+                    &mut conn,
+                    &request.remote_identity.tls_peer(),
+                    request.remote_identity.origin_public_key(),
+                )
+                .unwrap();
+                confirm_local(&mut conn, &offer.request_id, &offer.fingerprints()).unwrap();
+                *request_id.lock().unwrap() = Some(offer.request_id);
+                true
+            }
+        };
+        let (client, server) = tokio::join!(
+            handshake::initiate(
+                client,
+                &alice,
+                &alice_key,
+                Duration::from_secs(10),
+                approve(alice_db.clone(), alice_request.clone())
+            ),
+            handshake::respond(
+                server,
+                &bob,
+                &bob_key,
+                Duration::from_secs(10),
+                approve(bob_db.clone(), bob_request.clone())
+            )
+        );
+        let mut client = client.unwrap();
+        let mut server = server.unwrap();
+        let alice_id = alice_request.lock().unwrap().clone().unwrap();
+        let bob_id = bob_request.lock().unwrap().clone().unwrap();
+        let (alice_result, bob_result) = tokio::join!(
+            exchange_confirmations(
+                &mut client,
+                alice_db.clone(),
+                &alice_id,
+                &alice,
+                &alice_key,
+                Duration::from_secs(10)
+            ),
+            exchange_confirmations(
+                &mut server,
+                bob_db.clone(),
+                &bob_id,
+                &bob,
+                &bob_key,
+                Duration::from_secs(10)
+            )
+        );
+        assert_eq!(
+            alice_result.unwrap(),
+            provenance::origin_id(bob_key.public_key().as_ref()).unwrap()
+        );
+        assert_eq!(
+            bob_result.unwrap(),
+            provenance::origin_id(alice_key.public_key().as_ref()).unwrap()
+        );
+        assert_eq!(list_trusted(&alice_db.lock().unwrap()).unwrap().len(), 1);
+        assert_eq!(list_trusted(&bob_db.lock().unwrap()).unwrap().len(), 1);
+        assert!(list_pending(&alice_db.lock().unwrap()).unwrap().is_empty());
+        assert!(list_pending(&bob_db.lock().unwrap()).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn stalled_confirmation_exchange_removes_pending_request() {
+        let db = Arc::new(Mutex::new(account()));
+        let alice = transport::DeviceIdentity::generate().unwrap();
+        let bob = transport::DeviceIdentity::generate().unwrap();
+        let alice_key = key_pair();
+        let bob_key = key_pair();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = tokio::net::TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (server, _) = listener.accept().await.unwrap();
+        let (client, server) = tokio::join!(
+            handshake::initiate(
+                client,
+                &alice,
+                &alice_key,
+                Duration::from_secs(10),
+                |_| async { true }
+            ),
+            handshake::respond(server, &bob, &bob_key, Duration::from_secs(10), |_| async {
+                true
+            }),
+        );
+        let mut client = client.unwrap();
+        let _server = server.unwrap();
+        let offer = {
+            let mut conn = db.lock().unwrap();
+            let offer = request_pairing(
+                &mut conn,
+                &bob.public_identity(),
+                bob_key.public_key().as_ref(),
+            )
+            .unwrap();
+            confirm_local(&mut conn, &offer.request_id, &offer.fingerprints()).unwrap();
+            offer
+        };
+        let result = exchange_confirmations(
+            &mut client,
+            db.clone(),
+            &offer.request_id,
+            &alice,
+            &alice_key,
+            Duration::from_millis(50),
+        )
+        .await;
+        assert!(matches!(result, Err(error) if error.kind() == io::ErrorKind::TimedOut));
+        assert!(list_pending(&db.lock().unwrap()).unwrap().is_empty());
+        assert!(list_trusted(&db.lock().unwrap()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn malformed_trusted_identity_is_an_error_not_an_empty_trust_list() {
+        let conn = account();
+        conn.execute(
+            "INSERT INTO peer_pairing_trusted (origin_id, tls_ca, tls_leaf, origin_key, revoked)
+             VALUES ('corrupt', X'01', X'02', X'03', 0)",
+            [],
+        )
+        .unwrap();
+        assert!(matches!(
+            list_trusted(&conn),
+            Err(PairingError::InvalidState)
+        ));
     }
 
     #[test]

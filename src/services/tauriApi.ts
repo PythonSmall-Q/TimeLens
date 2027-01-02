@@ -4,6 +4,9 @@ import type {
   PeerSyncStatus,
   PeerSyncUsage,
   PeerSyncDiscovery,
+  PeerSyncFingerprints,
+  PeerSyncLocalActivityPage,
+  PeerSyncBackfillReport,
   AppUsageSummary,
   AppUsageComparison,
   AppCategoryRule,
@@ -82,16 +85,24 @@ export const peerSyncStatus = (): Promise<PeerSyncStatus> => invoke("peer_sync_s
 export const peerSyncDiscover = (): Promise<PeerSyncDiscovery[]> => invoke("peer_sync_discover");
 export const peerSyncUsage = (date: string): Promise<PeerSyncUsage[]> => invoke("peer_sync_usage", { date });
 export const peerSyncUnlock = (password: string): Promise<void> => invoke("peer_sync_unlock", { password });
+export const peerSyncRotateCertificate = (password: string): Promise<void> => invoke("peer_sync_rotate_certificate", { password });
 export const peerSyncCreateAccount = (username: string, password: string, deviceName: string): Promise<void> =>
   invoke("peer_sync_create_account", { username, password, deviceName });
 export const peerSyncEnable = (): Promise<void> => invoke("peer_sync_enable");
 export const peerSyncDisable = (): Promise<void> => invoke("peer_sync_disable");
-export const peerSyncConnect = (address: string, username: string, password: string): Promise<void> =>
-  invoke("peer_sync_connect", { address, username, password });
-export const peerSyncApprove = (requestId: string): Promise<void> => invoke("peer_sync_approve", { requestId });
+export const peerSyncConnect = (address: string): Promise<void> =>
+  invoke("peer_sync_connect", { address });
+export const peerSyncApprove = (requestId: string, localFingerprints: PeerSyncFingerprints, remoteFingerprints: PeerSyncFingerprints): Promise<void> =>
+  invoke("peer_sync_approve", { requestId, localFingerprints, remoteFingerprints });
 export const peerSyncReject = (requestId: string): Promise<void> => invoke("peer_sync_reject", { requestId });
 export const peerSyncRevoke = (deviceId: string): Promise<void> => invoke("peer_sync_revoke", { deviceId });
 export const peerSyncSyncNow = (): Promise<void> => invoke("peer_sync_sync_now");
+export const peerSyncLocalActivities = (date: string, cursor: string | null = null): Promise<PeerSyncLocalActivityPage> =>
+  invoke("peer_sync_local_activities", { date, cursor });
+export const peerSyncDeleteLocalActivity = (sequence: string): Promise<void> =>
+  invoke("peer_sync_delete_local_activity", { sequence });
+export const peerSyncBackfill = (date: string, offsetMinutes: number, confirmed: boolean): Promise<PeerSyncBackfillReport> =>
+  invoke("peer_sync_backfill", { date, offsetMinutes, confirmed });
 
 let localApiBaseUrl = "http://127.0.0.1:49152";
 let localApiBaseUrlPromise: Promise<string> | null = null;

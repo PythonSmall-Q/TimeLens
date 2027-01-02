@@ -8,6 +8,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **LAN peer sync foundations** — device-specific usage views and release-safety work; the settings entry and synchronization remain unavailable pending secure runtime integration and validation.
 - **Visual Studio** — choose classic, flowing-color, gradient, or custom-color rendering; configure gradient colors and individual surface, text, and accent colors.
 - **Navigation customization** — reorder or hide navigation entries while keeping Settings available.
 - **Optional administrator restart** — Windows users with a direct installation can choose to restart once with administrator privileges after approving the Windows UAC prompt; normal startup is unchanged.

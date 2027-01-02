@@ -39,10 +39,11 @@ log = "0.4"
 fern = "0.7"
 sha2 = "0.10"
 ring = "0.17"
+socket2 = "0.6"
 mdns-sd = { version = "0.23.1", default-features = false }
 hmac = "0.12"
 hex = "0.4"
-zip = "4.6"
+zip = { version = "4.6", features = ["deflate"] }
 zstd = "0.13"
 aes-gcm = "0.10"
 rand = "0.8"

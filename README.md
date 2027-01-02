@@ -33,6 +33,7 @@
 - **Browser & VS Code Integration** — Browser extension captures domain-level web usage; VS Code extension tracks coding time by language and project.
 - **Third-party Widget SDK** — Open widget SDK v2 with permission matrix, audit logs, and a developer harness.
 - **Data Health & Encrypted Backup** — Integrity checks, gap scans, orphaned-row cleanup, AES-256-GCM encrypted backups, and multi-profile isolation.
+- **LAN Peer Sync (in development)** — Foundation components and device-specific views are present, but the settings entry is unavailable until pairing, recovery, and end-to-end validation are complete.
 - **Local API Server** — Built-in API server with scoped tokens, allowlist, and rate limiting for widgets and external tools.
 - **System Tray** — Minimize to tray; create new widgets, pause tracking, or quit from the tray menu.
 - **Persistent Sessions** — Widget layouts and positions are restored on every launch via SQLite.
@@ -115,7 +116,9 @@ git tag -a v0.5.0 -m "release: v0.5.0"
 git push origin v0.5.0
 ```
 
-Notes: Pushing a `v*` tag triggers `.github/workflows/release.yml`.
+Notes: Pushing a stable `vX.Y.Z` tag triggers `.github/workflows/release.yml`.
+For prereleases, manually run the workflow with an existing prerelease tag and
+enable its prerelease option; see [Extension Releases](CONTRIBUTING.md#extension-releases).
 
 ---
 
